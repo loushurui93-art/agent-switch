@@ -96,7 +96,8 @@ export const ConversationSearchSchema = z.object({
   projectId: z.string().min(1).optional(),
   agentId: AgentKindSchema.optional(),
   sinceDays: z.number().int().min(1).max(365).optional(),
-  limit: z.number().int().min(1).max(200).optional()
+  limit: z.number().int().min(1).max(200).optional(),
+  dedupeByConversation: z.boolean().optional()
 })
 
 export const ConversationMessagesSchema = z.object({

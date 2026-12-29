@@ -4,7 +4,7 @@
 
 import type { ProjectRow } from '@cross-agent-sync/core'
 import { GLOBAL_PROJECT_ID } from '@cross-agent-sync/shared'
-import type { ConversationRow } from './api'
+import type { ConversationRow, SearchHit } from './api'
 
 export interface ConversationProjectMeta {
   key: string
@@ -159,4 +159,117 @@ export function groupConversationsByProject(
 
   const groups = Array.from(groupMap.values()).sort((a, b) => b.latestMs - a.latestMs)
   return { groups, ungrouped }
+}
+
+export interface SearchConversationItem {
+  conv: ConversationRow
+  projectMeta: ConversationProjectMeta | null
+  matchKind: 'title' | 'content'
+  snippet: string | null
+  hitTimestamp: string | null
+}
+
+export interface SearchViewResult {
+  matchedProjects: ProjectConversationGroup[]
+  titleMatches: SearchConversationItem[]
+  contentMatches: SearchConversationItem[]
+  /** For 按时间 mode: titleMatches first, then contentMatches */
+  timeRanked: SearchConversationItem[]
+  /** For 按项目 mode: matches not already shown inside matchedProjects (titleMatches first, then contentMatches) */
+  otherMatches: SearchConversationItem[]
+}
+
+export function buildSearchResults(params: {
+  query: string
+  filteredRows: ConversationRow[]
+  contentHits: SearchHit[]
+  agentFilter: string
+  projects: ProjectRow[]
+  workspaceNames: Record<string, string>
+}): SearchViewResult {
+  const qLower = params.query.trim().toLowerCase()
+  const lookups = buildLookups(params.projects, params.workspaceNames)
+
+  const hitByConvId = new Map<string, SearchHit>()
+  for (const h of params.contentHits) {
+    if (params.agentFilter !== 'all' && h.agentId !== params.agentFilter) continue
+    if (!hitByConvId.has(h.conversationId)) {
+      hitByConvId.set(h.conversationId, h)
+    }
+  }
+
+  const sortedRows = sortConversationsByLatest(params.filteredRows)
+  const rowById = new Map<string, ConversationRow>()
+  for (const r of sortedRows) rowById.set(r.id, r)
+
+  // Matching project groups (ordered newest-to-oldest)
+  const allGroups = groupConversationsByProject(
+    sortedRows,
+    params.projects,
+    params.workspaceNames
+  ).groups
+  const matchedProjects = qLower
+    ? allGroups.filter((g) => g.name.toLowerCase().includes(qLower))
+    : []
+  const shownInProjects = new Set<string>()
+  for (const g of matchedProjects) {
+    for (const c of g.conversations) shownInProjects.add(c.id)
+  }
+
+  // Title matches first (newest-to-oldest)
+  const titleMatches: SearchConversationItem[] = []
+  const titleIds = new Set<string>()
+  if (qLower) {
+    for (const c of sortedRows) {
+      if ((c.title || '').toLowerCase().includes(qLower)) {
+        const hit = hitByConvId.get(c.id)
+        titleMatches.push({
+          conv: c,
+          projectMeta: resolveWithLookups(c, lookups),
+          matchKind: 'title',
+          snippet: hit?.snippet ?? null,
+          hitTimestamp: hit?.timestamp ?? null
+        })
+        titleIds.add(c.id)
+      }
+    }
+  }
+
+  // Content matches after (deduped by conversation, newest-to-oldest)
+  const contentMatches: SearchConversationItem[] = []
+  for (const [convId, h] of hitByConvId) {
+    if (titleIds.has(convId)) continue
+    const conv: ConversationRow = rowById.get(convId) ?? {
+      id: h.conversationId,
+      projectId: h.projectId,
+      agentId: h.agentId,
+      externalId: h.externalId,
+      title: h.conversationTitle,
+      sourcePath: h.sourcePath,
+      cwd: h.cwd,
+      startedAt: h.timestamp,
+      updatedAt: h.updatedAt || h.timestamp,
+      importedAt: h.updatedAt || h.timestamp || '',
+      messageCount: 0
+    }
+    contentMatches.push({
+      conv,
+      projectMeta: resolveWithLookups(conv, lookups),
+      matchKind: 'content',
+      snippet: h.snippet,
+      hitTimestamp: h.timestamp
+    })
+  }
+  contentMatches.sort((a, b) => convTimestampMs(b.conv) - convTimestampMs(a.conv))
+
+  const timeRanked = [...titleMatches, ...contentMatches]
+  const otherMatches = timeRanked.filter((item) => !shownInProjects.has(item.conv.id))
+
+  return {
+    matchedProjects,
+    titleMatches,
+    contentMatches,
+    timeRanked,
+    otherMatches
+  }
 }

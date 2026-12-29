@@ -155,7 +155,14 @@ export function workspaceNames(): Record<string, string> {
 
 export function search(
   db: Db,
-  q: { query: string; projectId?: string; agentId?: string; sinceDays?: number; limit?: number }
+  q: {
+    query: string
+    projectId?: string
+    agentId?: string
+    sinceDays?: number
+    limit?: number
+    dedupeByConversation?: boolean
+  }
 ): unknown {
   return searchMessages(db, q)
 }

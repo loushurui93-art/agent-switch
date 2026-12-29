@@ -60,6 +60,16 @@ test('launches with the relay home view', async () => {
   await expect(byTime).toBeVisible()
   await byTime.click()
   await byProject.click()
+
+  // Search keeps 按项目 / 按时间 visible and allows live agent filter switching
+  await page.getByPlaceholder('搜项目名、对话标题或聊天内容…').fill('demo')
+  await page.getByRole('button', { name: '搜索', exact: true }).click()
+  await expect(byProject).toBeVisible()
+  await expect(byTime).toBeVisible()
+  await page.getByRole('button', { name: 'Codex', exact: true }).click()
+  await expect(byProject).toBeVisible()
+  await page.getByRole('button', { name: '全部', exact: true }).click()
+  await page.getByRole('button', { name: '清空搜索' }).click()
 })
 
 test('creates a project and scaffolds .agent-sync', async () => {

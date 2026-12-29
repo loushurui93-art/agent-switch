@@ -144,8 +144,14 @@ const api = {
       ipcRenderer.invoke('conv:quickRelay', opts) as Promise<IpcResult<unknown>>,
     messages: (conversationId: string) =>
       ipcRenderer.invoke('conv:messages', { conversationId }) as Promise<IpcResult<unknown>>,
-    search: (q: { query: string; projectId?: string; agentId?: string; limit?: number }) =>
-      ipcRenderer.invoke('conv:search', q) as Promise<IpcResult<unknown>>,
+    search: (q: {
+      query: string
+      projectId?: string
+      agentId?: string
+      sinceDays?: number
+      limit?: number
+      dedupeByConversation?: boolean
+    }) => ipcRenderer.invoke('conv:search', q) as Promise<IpcResult<unknown>>,
     /** Live import progress from manual and background imports. */
     onProgress: (cb: (p: unknown) => void): (() => void) => {
       const h = (_e: unknown, p: unknown): void => cb(p)

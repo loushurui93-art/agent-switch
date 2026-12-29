@@ -21,12 +21,15 @@ export interface SearchHit {
   agentId: string
   projectId: string
   sourcePath: string | null
+  cwd: string | null
+  updatedAt: string | null
 }
 
 const JOINED_COLUMNS = `m.role, m.timestamp,
          c.id AS conversationId, c.title AS conversationTitle,
          c.external_id AS externalId, c.agent_id AS agentId,
-         c.project_id AS projectId, c.source_path AS sourcePath`
+         c.project_id AS projectId, c.source_path AS sourcePath,
+         c.cwd AS cwd, COALESCE(c.updated_at, c.started_at, c.imported_at) AS updatedAt`
 
 export interface SearchFilters {
   projectId?: string
@@ -34,6 +37,8 @@ export interface SearchFilters {
   /** only messages newer than this many days */
   sinceDays?: number
   limit?: number
+  /** Return at most one hit per conversation (best/first match). */
+  dedupeByConversation?: boolean
 }
 
 function filterClauses(
@@ -59,8 +64,21 @@ function filterClauses(
   return { where: conds.length ? `WHERE ${conds.join(' AND ')}` : '', params }
 }
 
+function dedupeHits(rows: SearchHit[], limit: number): SearchHit[] {
+  const seen = new Set<string>()
+  const out: SearchHit[] = []
+  for (const r of rows) {
+    if (seen.has(r.conversationId)) continue
+    seen.add(r.conversationId)
+    out.push(r)
+    if (out.length >= limit) break
+  }
+  return out
+}
+
 export function searchMessages(db: Db, opts: { query: string } & SearchFilters): SearchHit[] {
   const limit = Math.min(opts.limit ?? 50, 200)
+  const scanLimit = opts.dedupeByConversation ? Math.min(limit * 20, 2000) : limit
   const q = opts.query.trim()
   if (!q) return []
 
@@ -68,7 +86,7 @@ export function searchMessages(db: Db, opts: { query: string } & SearchFilters):
     // trigram MATCH: phrase-quote to avoid user syntax errors
     const phrase = `"${q.replace(/"/g, '""')}"`
     const { where, params } = filterClauses(opts, true)
-    return db.all<SearchHit>(
+    const raw = db.all<SearchHit>(
       `SELECT snippet(messages_fts, 0, '[', ']', '…', 16) AS snippet, ${JOINED_COLUMNS}
        FROM messages_fts f
        JOIN messages m ON m.rowid = f.rowid
@@ -76,8 +94,9 @@ export function searchMessages(db: Db, opts: { query: string } & SearchFilters):
        ${where ? `${where} AND messages_fts MATCH ?` : 'WHERE messages_fts MATCH ?'}
        ORDER BY rank
        LIMIT ?`,
-      [...params, phrase, limit]
+      [...params, phrase, scanLimit]
     )
+    return opts.dedupeByConversation ? dedupeHits(raw, limit) : raw
   }
 
   // short-query fallback: LIKE scan with a hand-built snippet
@@ -86,24 +105,29 @@ export function searchMessages(db: Db, opts: { query: string } & SearchFilters):
   const likeWhere = where
     ? `${where} AND m.content LIKE ? ESCAPE '\\'`
     : `WHERE m.content LIKE ? ESCAPE '\\'`
+  const orderBy = opts.dedupeByConversation
+    ? 'COALESCE(c.updated_at, c.started_at, c.imported_at) DESC, m.timestamp DESC'
+    : 'm.timestamp DESC'
   const rows = db.all<SearchHit & { content: string | null }>(
     `SELECT m.content, ${JOINED_COLUMNS}
      FROM messages m
      JOIN conversations c ON c.id = m.conversation_id
      ${likeWhere}
-     ORDER BY m.timestamp DESC
+     ORDER BY ${orderBy}
      LIMIT ?`,
-    [...params, like, limit]
+    [...params, like, scanLimit]
   )
-  return rows.map(({ content, ...r }) => ({ ...r, snippet: makeSnippet(content, q) }))
+  const mapped = rows.map(({ content, ...r }) => ({ ...r, snippet: makeSnippet(content, q) }))
+  return opts.dedupeByConversation ? dedupeHits(mapped, limit) : mapped
 }
 
 function makeSnippet(content: string | null, q: string): string {
   if (!content) return ''
-  const idx = content.indexOf(q)
+  const idx = content.toLowerCase().indexOf(q.toLowerCase())
   if (idx < 0) return content.slice(0, 60)
   const start = Math.max(0, idx - 20)
-  return `${start > 0 ? '…' : ''}${content.slice(start, idx + q.length + 40)}…`
+  const end = Math.min(content.length, idx + q.length + 40)
+  return `${start > 0 ? '…' : ''}${content.slice(start, idx)}[${content.slice(idx, idx + q.length)}]${content.slice(idx + q.length, end)}${end < content.length ? '…' : ''}`
 }
 
 export interface ConversationRow {

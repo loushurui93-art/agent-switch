@@ -3,6 +3,18 @@
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.4] - 2026-12-29
+
+### Fixed
+- **Multi-Agent Search Deduplication**: Added `dedupeByConversation` to `searchMessages` and desktop search so a single long conversation (e.g. Antigravity) can no longer crowd out matching conversations from Codex, ZCode, DeepSeek, or Claude. Fixed case-insensitive `[...]` snippet highlighting for short (`< 3` chars) queries.
+- **Live Agent Filtering During Search**: Clicking any agent pill (`全部` / `反重力` / `Codex` / `DeepSeek` / `Claude` / `ZCode`) or switching scopes now dynamically filters and re-queries search results without resetting the search.
+
+### Changed
+- **Unified Search Ranking & Mode Toggle**:
+  - Kept the **按项目 / 按时间** toggle visible during active searches.
+  - **按项目** search mode shows matching project groups first (collapsible, keyword highlighted), followed by other matching conversations (title hits first, content hits after).
+  - **按时间** search mode prioritizes **标题匹配** before **内容匹配**, prominently showing conversation titles and matching keywords.
+
 ## [0.5.3] - 2026-12-29
 
 ### Added

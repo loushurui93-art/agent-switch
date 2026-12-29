@@ -152,8 +152,14 @@ export const api = {
     quickRelay: (opts: { projectId?: string; conversationId?: string; targetAgent?: string }) =>
       call<QuickRelayResult>(A.conv.quickRelay(opts)),
     messages: (conversationId: string) => call<MessageRow[]>(A.conv.messages(conversationId)),
-    search: (q: { query: string; projectId?: string; agentId?: string; sinceDays?: number }) =>
-      call<SearchHit[]>(A.conv.search(q)),
+    search: (q: {
+      query: string
+      projectId?: string
+      agentId?: string
+      sinceDays?: number
+      limit?: number
+      dedupeByConversation?: boolean
+    }) => call<SearchHit[]>(A.conv.search(q)),
     /** Subscribe to live import progress (manual + background). Returns unsubscribe. */
     onProgress: (cb: (p: ConvProgress) => void): (() => void) => A.conv.onProgress(cb)
   },
@@ -265,8 +271,12 @@ export interface SearchHit {
   timestamp: string | null
   conversationId: string
   conversationTitle: string | null
+  externalId: string | null
   agentId: string
+  projectId: string
   sourcePath: string | null
+  cwd: string | null
+  updatedAt: string | null
 }
 
 export interface FileEventRow {

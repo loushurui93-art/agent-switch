@@ -140,7 +140,7 @@ export function buildServer(opts: ServerOptions): McpServer {
     return syncRecentFromSources(db, liveSyncOpts)
   }
 
-  const server = new McpServer({ name: 'cross-agent-sync', version: '0.5.3' })
+  const server = new McpServer({ name: 'cross-agent-sync', version: '0.5.4' })
 
   server.tool(
     'get_work_briefing',

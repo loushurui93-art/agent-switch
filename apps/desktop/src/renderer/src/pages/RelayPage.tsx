@@ -26,9 +26,11 @@ import {
   type SearchHit
 } from '../lib/api'
 import {
+  buildSearchResults,
   groupConversationsByProject,
   resolveConversationProjectMeta,
-  sortConversationsByLatest
+  sortConversationsByLatest,
+  type SearchConversationItem
 } from '../lib/grouping'
 import {
   AGENT_ORDER,
@@ -77,8 +79,10 @@ export default function RelayPage({
   const [expandTools, setExpandTools] = useState(false)
   const [resumePreview, setResumePreview] = useState<ResumePackResult | null>(null)
   const [query, setQuery] = useState('')
+  const [submittedQuery, setSubmittedQuery] = useState('')
   const [agentFilter, setAgentFilter] = useState<string>('all')
-  const [hits, setHits] = useState<SearchHit[] | null>(null)
+  const [hits, setHits] = useState<SearchHit[]>([])
+  const [searching, setSearching] = useState(false)
   const [progress, setProgress] = useState<ConvProgress | null>(null)
   const [copyingId, setCopyingId] = useState<string | null>(null)
 
@@ -226,22 +230,54 @@ export default function RelayPage({
     }
   }
 
-  const doSearch = async (): Promise<void> => {
-    if (!query.trim()) {
-      setHits(null)
+  // Re-run content search whenever query, agent filter, or scope changes
+  useEffect(() => {
+    const q = submittedQuery.trim()
+    if (!q) return
+    let cancelled = false
+    void (async () => {
+      setSearching(true)
+      try {
+        const res = await api.conv.search({
+          query: q,
+          projectId: effectiveScope === 'project' && active ? active.id : undefined,
+          agentId: agentFilter === 'all' ? undefined : agentFilter,
+          dedupeByConversation: true,
+          limit: 200
+        })
+        if (!cancelled) setHits(res)
+      } catch {
+        if (!cancelled) setHits([])
+      } finally {
+        if (!cancelled) setSearching(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [submittedQuery, agentFilter, effectiveScope, active])
+
+  const searchResult = useMemo(() => {
+    const q = submittedQuery.trim()
+    if (!q) return null
+    return buildSearchResults({
+      query: q,
+      filteredRows,
+      contentHits: hits,
+      agentFilter,
+      projects,
+      workspaceNames
+    })
+  }, [submittedQuery, filteredRows, hits, agentFilter, projects, workspaceNames])
+
+  const doSearch = (): void => {
+    const q = query.trim()
+    if (!q) {
+      setSubmittedQuery('')
+      setHits([])
       return
     }
-    try {
-      setHits(
-        await api.conv.search({
-          query,
-          projectId: effectiveScope === 'project' && active ? active.id : undefined,
-          agentId: agentFilter === 'all' ? undefined : agentFilter
-        })
-      )
-    } catch {
-      setHits([])
-    }
+    setSubmittedQuery(q)
   }
 
   const copyConversationRelay = async (c: ConversationRow): Promise<void> => {
@@ -276,36 +312,6 @@ export default function RelayPage({
       const messages = await api.conv.messages(c.id)
       setResumePreview(null)
       setOpen({ conv: c, messages })
-    } catch (e) {
-      onToast(friendlyError(e))
-    }
-  }
-
-  const openById = async (conversationId: string): Promise<void> => {
-    const existing = rows.find((r) => r.id === conversationId)
-    if (existing) {
-      await openConversation(existing)
-      return
-    }
-    try {
-      const messages = await api.conv.messages(conversationId)
-      setResumePreview(null)
-      setOpen({
-        conv: {
-          id: conversationId,
-          projectId: GLOBAL_PROJECT_ID,
-          agentId: 'unknown',
-          externalId: null,
-          title: '历史聊天',
-          sourcePath: null,
-          cwd: null,
-          startedAt: null,
-          updatedAt: null,
-          importedAt: new Date().toISOString(),
-          messageCount: messages.length
-        },
-        messages
-      })
     } catch (e) {
       onToast(friendlyError(e))
     }
@@ -441,10 +447,7 @@ export default function RelayPage({
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5 text-xs">
             <button
-              onClick={() => {
-                setScope('global')
-                setHits(null)
-              }}
+              onClick={() => setScope('global')}
               className={`cursor-pointer rounded-lg px-3 py-1.5 transition-colors ${
                 effectiveScope === 'global'
                   ? 'bg-[var(--bg-surface)] font-medium text-[var(--text-primary)] shadow-xs'
@@ -455,10 +458,7 @@ export default function RelayPage({
             </button>
             <button
               disabled={!active}
-              onClick={() => {
-                setScope('project')
-                setHits(null)
-              }}
+              onClick={() => setScope('project')}
               className={`cursor-pointer rounded-lg px-3 py-1.5 transition-colors disabled:opacity-40 ${
                 effectiveScope === 'project'
                   ? 'bg-[var(--bg-surface)] font-medium text-[var(--text-primary)] shadow-xs'
@@ -475,17 +475,21 @@ export default function RelayPage({
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value)
-                if (!e.target.value.trim()) setHits(null)
+                if (!e.target.value.trim()) {
+                  setSubmittedQuery('')
+                  setHits([])
+                }
               }}
-              onKeyDown={(e) => e.key === 'Enter' && void doSearch()}
-              placeholder="搜一搜以前聊过的内容…"
+              onKeyDown={(e) => e.key === 'Enter' && doSearch()}
+              placeholder="搜项目名、对话标题或聊天内容…"
               className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] py-2 pl-9 pr-9 text-sm text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"
             />
             {query && (
               <button
                 onClick={() => {
                   setQuery('')
-                  setHits(null)
+                  setSubmittedQuery('')
+                  setHits([])
                 }}
                 aria-label="清空搜索"
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer rounded p-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)]"
@@ -495,7 +499,7 @@ export default function RelayPage({
             )}
           </div>
           <button
-            onClick={() => void doSearch()}
+            onClick={doSearch}
             className="cursor-pointer rounded-xl bg-[var(--bg-subtle)] px-4 py-2 text-sm font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
           >
             搜索
@@ -533,9 +537,27 @@ export default function RelayPage({
             )
           })}
           <span className="ml-auto text-xs tabular-nums text-[var(--text-muted)]">
-            {hits !== null ? `找到 ${hits.length} 条片段` : `共 ${filteredRows.length} 条聊天`}
+            {searchResult
+              ? searching
+                ? '搜索中…'
+                : effectiveScope === 'global' && viewMode === 'project'
+                  ? searchResult.matchedProjects.length === 0 &&
+                    searchResult.otherMatches.length === 0
+                    ? '没找到相关结果'
+                    : [
+                        searchResult.matchedProjects.length > 0
+                          ? `${searchResult.matchedProjects.length} 个项目`
+                          : '',
+                        searchResult.otherMatches.length > 0
+                          ? `${searchResult.otherMatches.length} 条对话`
+                          : ''
+                      ]
+                        .filter(Boolean)
+                        .join('、')
+                  : `找到 ${searchResult.timeRanked.length} 条相关对话`
+              : `共 ${filteredRows.length} 条聊天`}
           </span>
-          {effectiveScope === 'global' && hits === null && (
+          {effectiveScope === 'global' && (
             <div className="flex rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5 text-xs">
               <button
                 onClick={() => setView('project')}
@@ -564,46 +586,201 @@ export default function RelayPage({
         </div>
       </div>
 
-      {/* Search hits */}
-      {hits !== null && (
-        <div className="mb-6 space-y-2">
-          {hits.map((h, i) => {
-            const v = agentVisual(h.agentId)
-            return (
-              <button
-                key={`${h.conversationId}-${i}`}
-                onClick={() => void openById(h.conversationId)}
-                className="block w-full cursor-pointer rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)] p-4 text-left transition-all hover:border-[var(--accent)]"
-                style={{ boxShadow: 'var(--shadow-card)' }}
-              >
-                <div className="flex items-center gap-2 text-xs">
-                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: v.dot }} />
-                  <span className="font-medium text-[var(--text-secondary)]">{v.label}</span>
-                  <span className="truncate font-medium text-[var(--text-primary)]">
-                    {h.conversationTitle || '未命名聊天'}
-                  </span>
-                  {h.timestamp && (
-                    <span className="ml-auto shrink-0 text-[var(--text-muted)]">
-                      {formatRelativeTime(h.timestamp)}
-                    </span>
+      {/* Search results (project-first in 按项目, title-first in 按时间) */}
+      {searchResult && (
+        <div className="mb-6 space-y-5">
+          {effectiveScope === 'global' && viewMode === 'project' ? (
+            <>
+              {searchResult.matchedProjects.length > 0 && (
+                <section className="space-y-2.5">
+                  <div className="flex items-center gap-1.5 px-1 text-xs font-medium text-[var(--text-muted)]">
+                    <span>匹配的项目</span>
+                    <span className="tabular-nums">({searchResult.matchedProjects.length})</span>
+                  </div>
+                  {searchResult.matchedProjects.map((g) => {
+                    const collapsed = Boolean(collapsedGroups[g.key])
+                    return (
+                      <div
+                        key={g.key}
+                        className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)]"
+                        style={{ boxShadow: 'var(--shadow-card)' }}
+                      >
+                        <button
+                          onClick={() => toggleGroup(g.key)}
+                          aria-expanded={!collapsed}
+                          title={g.subtitle ?? undefined}
+                          className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--bg-subtle)]/70"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            {collapsed ? (
+                              <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                            ) : (
+                              <ChevronDown className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                            )}
+                            {collapsed ? (
+                              <Folder className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                            ) : (
+                              <FolderOpen className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                            )}
+                            <span className="truncate text-[14px] font-semibold text-[var(--text-primary)]">
+                              <HighlightText text={g.name} query={submittedQuery} />
+                            </span>
+                            <span className="shrink-0 rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-medium tabular-nums text-[var(--text-muted)]">
+                              {g.conversations.length}
+                            </span>
+                          </div>
+                          {g.latestMs > 0 && (
+                            <span className="shrink-0 text-xs tabular-nums text-[var(--text-muted)]">
+                              {formatRelativeTime(new Date(g.latestMs).toISOString())}
+                            </span>
+                          )}
+                        </button>
+                        {!collapsed && (
+                          <div className="divide-y divide-[var(--border)]/70 border-t border-[var(--border)]">
+                            {g.conversations.map((c) => {
+                              const v = agentVisual(c.agentId)
+                              const activeTime = c.updatedAt || c.startedAt || c.importedAt
+                              return (
+                                <div
+                                  key={c.id}
+                                  className="group flex items-center justify-between gap-4 py-2.5 pl-9 pr-4 transition-colors hover:bg-[var(--bg-canvas)]/70"
+                                >
+                                  <button
+                                    onClick={() => void openConversation(c)}
+                                    className="min-w-0 flex-1 cursor-pointer text-left"
+                                  >
+                                    <div className="flex items-center gap-2">
+                                      <span
+                                        className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
+                                        style={{ backgroundColor: v.softBg, color: v.text }}
+                                      >
+                                        <span
+                                          className="h-1.5 w-1.5 rounded-full"
+                                          style={{ backgroundColor: v.dot }}
+                                        />
+                                        {v.label}
+                                      </span>
+                                      <span className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">
+                                        <HighlightText
+                                          text={c.title || '未命名聊天'}
+                                          query={submittedQuery}
+                                        />
+                                      </span>
+                                    </div>
+                                    <div className="mt-0.5 flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                                      <span className="tabular-nums">{c.messageCount} 条消息</span>
+                                      <span>·</span>
+                                      <span>{formatRelativeTime(activeTime)}</span>
+                                    </div>
+                                  </button>
+                                  <button
+                                    onClick={() => void copyConversationRelay(c)}
+                                    disabled={copyingId === c.id}
+                                    className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:opacity-50"
+                                  >
+                                    {copyingId === c.id ? (
+                                      '复制中…'
+                                    ) : (
+                                      <>
+                                        接着聊
+                                        <ArrowRight className="h-3.5 w-3.5" />
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </section>
+              )}
+
+              {searchResult.otherMatches.length > 0 && (
+                <section className="space-y-2">
+                  <div className="flex items-center gap-1.5 px-1 text-xs font-medium text-[var(--text-muted)]">
+                    <span>相关对话</span>
+                    <span className="tabular-nums">({searchResult.otherMatches.length})</span>
+                  </div>
+                  {searchResult.otherMatches.map((item) => (
+                    <SearchResultCard
+                      key={item.conv.id}
+                      item={item}
+                      query={submittedQuery}
+                      copying={copyingId === item.conv.id}
+                      onOpen={() => void openConversation(item.conv)}
+                      onCopy={() => void copyConversationRelay(item.conv)}
+                    />
+                  ))}
+                </section>
+              )}
+
+              {!searching &&
+                searchResult.matchedProjects.length === 0 &&
+                searchResult.otherMatches.length === 0 && (
+                  <div className="rounded-2xl border border-dashed border-[var(--border-strong)] p-8 text-center text-sm text-[var(--text-muted)]">
+                    没找到包含「{submittedQuery}」的项目或聊天，换个关键词试试吧。
+                  </div>
+                )}
+            </>
+          ) : (
+            <>
+              {searchResult.titleMatches.length > 0 && (
+                <section className="space-y-2">
+                  {searchResult.contentMatches.length > 0 && (
+                    <div className="flex items-center gap-1.5 px-1 text-xs font-medium text-[var(--text-muted)]">
+                      <span>标题匹配</span>
+                      <span className="tabular-nums">({searchResult.titleMatches.length})</span>
+                    </div>
                   )}
+                  {searchResult.titleMatches.map((item) => (
+                    <SearchResultCard
+                      key={item.conv.id}
+                      item={item}
+                      query={submittedQuery}
+                      copying={copyingId === item.conv.id}
+                      onOpen={() => void openConversation(item.conv)}
+                      onCopy={() => void copyConversationRelay(item.conv)}
+                    />
+                  ))}
+                </section>
+              )}
+
+              {searchResult.contentMatches.length > 0 && (
+                <section className="space-y-2">
+                  {searchResult.titleMatches.length > 0 && (
+                    <div className="flex items-center gap-1.5 px-1 text-xs font-medium text-[var(--text-muted)]">
+                      <span>内容匹配</span>
+                      <span className="tabular-nums">({searchResult.contentMatches.length})</span>
+                    </div>
+                  )}
+                  {searchResult.contentMatches.map((item) => (
+                    <SearchResultCard
+                      key={item.conv.id}
+                      item={item}
+                      query={submittedQuery}
+                      copying={copyingId === item.conv.id}
+                      onOpen={() => void openConversation(item.conv)}
+                      onCopy={() => void copyConversationRelay(item.conv)}
+                    />
+                  ))}
+                </section>
+              )}
+
+              {!searching && searchResult.timeRanked.length === 0 && (
+                <div className="rounded-2xl border border-dashed border-[var(--border-strong)] p-8 text-center text-sm text-[var(--text-muted)]">
+                  没找到包含「{submittedQuery}」的对话，换个关键词试试吧。
                 </div>
-                <p className="mt-1.5 text-sm leading-relaxed text-[var(--text-secondary)]">
-                  <SnippetText snippet={h.snippet} />
-                </p>
-              </button>
-            )
-          })}
-          {hits.length === 0 && (
-            <div className="rounded-2xl border border-dashed border-[var(--border-strong)] p-8 text-center text-sm text-[var(--text-muted)]">
-              没找到包含「{query}」的记录，换个关键词试试吧。
-            </div>
+              )}
+            </>
           )}
         </div>
       )}
 
       {/* Conversation list (project-grouped or flat timeline) */}
-      {hits === null && (
+      {!searchResult && (
         <div className="space-y-4">
           {effectiveScope === 'global' && viewMode === 'project' ? (
             <>
@@ -991,6 +1168,110 @@ export default function RelayPage({
         </div>
       )}
     </div>
+  )
+}
+
+function SearchResultCard({
+  item,
+  query,
+  copying,
+  onOpen,
+  onCopy
+}: {
+  item: SearchConversationItem
+  query: string
+  copying: boolean
+  onOpen: () => void
+  onCopy: () => void
+}): React.ReactElement {
+  const { conv, projectMeta, matchKind, snippet, hitTimestamp } = item
+  const v = agentVisual(conv.agentId)
+  const displayTime = hitTimestamp || conv.updatedAt || conv.startedAt || conv.importedAt
+  return (
+    <div
+      className="group flex items-start justify-between gap-4 rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)] px-4 py-3.5 transition-all hover:border-[var(--border-strong)]"
+      style={{ boxShadow: 'var(--shadow-card)' }}
+    >
+      <button onClick={onOpen} className="min-w-0 flex-1 cursor-pointer text-left">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium"
+            style={{ backgroundColor: v.softBg, color: v.text }}
+          >
+            <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: v.dot }} />
+            {v.label}
+          </span>
+          <span className="truncate text-[14px] font-semibold text-[var(--text-primary)]">
+            <HighlightText text={conv.title || '未命名聊天'} query={query} />
+          </span>
+          {projectMeta && (
+            <span
+              title={projectMeta.subtitle ?? undefined}
+              className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]"
+            >
+              <Folder className="h-3 w-3" />
+              {projectMeta.name}
+            </span>
+          )}
+          <span
+            className={`shrink-0 rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
+              matchKind === 'title'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'bg-[var(--bg-subtle)] text-[var(--text-muted)]'
+            }`}
+          >
+            {matchKind === 'title' ? '标题命中' : '内容命中'}
+          </span>
+          {displayTime && (
+            <span className="ml-auto shrink-0 text-xs tabular-nums text-[var(--text-muted)]">
+              {formatRelativeTime(displayTime)}
+            </span>
+          )}
+        </div>
+        {snippet && (
+          <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[var(--text-secondary)]">
+            <SnippetText snippet={snippet} />
+          </p>
+        )}
+      </button>
+      <button
+        onClick={onCopy}
+        disabled={copying}
+        className="mt-0.5 flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:opacity-50"
+      >
+        {copying ? (
+          '复制中…'
+        ) : (
+          <>
+            接着聊
+            <ArrowRight className="h-3.5 w-3.5" />
+          </>
+        )}
+      </button>
+    </div>
+  )
+}
+
+function HighlightText({ text, query }: { text: string; query: string }): React.ReactElement {
+  const q = query.trim()
+  if (!q) return <>{text}</>
+  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const parts = text.split(new RegExp(`(${escaped})`, 'gi'))
+  return (
+    <>
+      {parts.map((part, i) =>
+        part.toLowerCase() === q.toLowerCase() ? (
+          <mark
+            key={i}
+            className="rounded bg-[var(--warning-soft)] px-0.5 font-semibold text-[var(--warning)]"
+          >
+            {part}
+          </mark>
+        ) : (
+          <span key={i}>{part}</span>
+        )
+      )}
+    </>
   )
 }
 

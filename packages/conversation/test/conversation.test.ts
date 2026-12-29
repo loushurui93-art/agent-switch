@@ -870,3 +870,74 @@ describe('codex boilerplate sanitization', () => {
     })
   })
 })
+
+describe('searchMessages deduplication & short highlights', () => {
+  it('dedupeByConversation prevents one chatty agent from crowding out other agents', () => {
+    const agyMsgs = Array.from({ length: 10 }, (_, i) => ({
+      role: 'user' as const,
+      parts: [{ type: 'text' as const, text: `讨论代理端口网络问题 第 ${i} 轮` }],
+      sequence: i,
+      timestamp: 1760000100000 + i * 1000
+    }))
+    importConversation(db, GLOBAL_PROJECT_ID, 'antigravity', {
+      externalId: 'agy-long',
+      title: '反重力长对话',
+      sourcePath: 'C:/tmp/agy.jsonl',
+      cwd: 'C:/work/net',
+      startedAt: 1760000100000,
+      updatedAt: 1760000200000,
+      messages: agyMsgs
+    })
+    importConversation(db, GLOBAL_PROJECT_ID, 'codex', {
+      externalId: 'codex-one',
+      title: 'Codex 代理配置',
+      sourcePath: 'C:/tmp/codex.jsonl',
+      cwd: 'C:/work/proxy',
+      startedAt: 1760000300000,
+      updatedAt: 1760000300000,
+      messages: [
+        {
+          role: 'user',
+          parts: [{ type: 'text', text: '排查代理端口转发失败' }],
+          sequence: 0,
+          timestamp: 1760000300000
+        }
+      ]
+    })
+
+    const deduped = searchMessages(db, {
+      query: '代理端口',
+      dedupeByConversation: true,
+      limit: 5
+    })
+    expect(deduped).toHaveLength(2)
+    expect(deduped.map((h) => h.agentId).sort()).toEqual(['antigravity', 'codex'])
+
+    // Short (< 3 chars) case-insensitive query wraps match in [...] and returns cwd/updatedAt
+    importConversation(db, GLOBAL_PROJECT_ID, 'zcode', {
+      externalId: 'zc-short',
+      title: 'ZCode test',
+      sourcePath: 'C:/tmp/zc.sqlite',
+      cwd: 'C:/work/ui',
+      startedAt: 1760000400000,
+      updatedAt: 1760000400000,
+      messages: [
+        {
+          role: 'user',
+          parts: [{ type: 'text', text: 'Check UI layout' }],
+          sequence: 0,
+          timestamp: 1760000400000
+        }
+      ]
+    })
+    const shortHits = searchMessages(db, {
+      query: 'ui',
+      dedupeByConversation: true,
+      limit: 5
+    })
+    const zcHit = shortHits.find((h) => h.agentId === 'zcode')
+    expect(zcHit?.snippet).toContain('[UI]')
+    expect(zcHit?.cwd).toBe('C:/work/ui')
+    expect(zcHit?.updatedAt).toBeTruthy()
+  })
+})
