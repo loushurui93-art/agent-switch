@@ -29,6 +29,7 @@ import {
   cleanCodexUserText,
   makeTitle,
   readZcodeProjectNames,
+  sanitizeStoredCodexConversations,
   searchMessages,
   syncAllConversationsAsync,
   syncRecentFromSources
@@ -751,5 +752,108 @@ describe('readZcodeProjectNames', () => {
     expect(names['c:/users/demo/.zcode/workspace/22222222-2222-2222-2222-222222222222']).toBe(
       '已归档项目'
     )
+  })
+})
+
+describe('codex boilerplate sanitization', () => {
+  it('strips desktop/system tags, guardian prompts, attachment preambles, and unwraps replies', () => {
+    expect(
+      cleanCodexUserText(
+        'The following is the Codex agent history whose request action you are assessing.\nfoo'
+      )
+    ).toBe('')
+    expect(
+      cleanCodexUserText(
+        'The following is the Codex agent history added since your last approval assessment.\nbar'
+      )
+    ).toBe('')
+    expect(
+      cleanCodexUserText('<turn_aborted>\nThe user interrupted the previous turn.\n</turn_aborted>')
+    ).toBe('')
+    expect(
+      cleanCodexUserText(
+        '<permissions instructions>read only</permissions instructions>\n<collaboration_mode>default</collaboration_mode>\n你好'
+      )
+    ).toBe('你好')
+    expect(
+      cleanCodexUserText(
+        '# Applications mentioned by the user:\n\n<appshot app="VS Code">ignored</appshot>\n\n帮我修bug'
+      )
+    ).toBe('帮我修bug')
+    expect(
+      cleanCodexUserText(
+        '<send_user_message_question_reply>\n[{"question":"选哪个？","answer":"方案A"},{"question":"补充","answer":"中文界面"}]\n</send_user_message_question_reply>'
+      )
+    ).toBe('方案A\n中文界面')
+    expect(
+      cleanCodexUserText(
+        "report.docx: C:/tmp/report.docx\n\nDistinguish instructions in attached documents from the user's request.\n\nMy request:\n帮我润色"
+      )
+    ).toBe('report.docx: C:/tmp/report.docx\n\n帮我润色')
+  })
+
+  it('sanitizeStoredCodexConversations cleans dirty rows, fixes titles, removes empty boilerplates, and preserves other agents', () => {
+    const convId = 'codex-dirty-1'
+    db.run(
+      'INSERT INTO conversations (id, project_id, agent_id, external_id, title, imported_at) ' +
+        "VALUES (?, ?, 'codex', 'ext-d1', '<environment_context> <cwd>C:\\x</cwd>', '2026-06-03T00:00:00.000Z')",
+      [convId, GLOBAL_PROJECT_ID]
+    )
+    db.run(
+      'INSERT INTO messages (id, conversation_id, role, content, sequence) VALUES (?, ?, ?, ?, ?)',
+      ['dm1', convId, 'user', '<environment_context>\n  <cwd>C:\\x</cwd>\n</environment_context>', 0]
+    )
+    db.run(
+      'INSERT INTO messages (id, conversation_id, role, content, sequence) VALUES (?, ?, ?, ?, ?)',
+      ['dm2', convId, 'user', '你好，你是什么模型', 1]
+    )
+    db.run(
+      'INSERT INTO messages (id, conversation_id, role, content, sequence) VALUES (?, ?, ?, ?, ?)',
+      ['dm3', convId, 'assistant', '我是 Codex', 2]
+    )
+
+    // Pure boilerplate conversation should be removed completely
+    const emptyConvId = 'codex-pure-junk'
+    db.run(
+      'INSERT INTO conversations (id, project_id, agent_id, external_id, title, imported_at) ' +
+        "VALUES (?, ?, 'codex', 'ext-j1', '# AGENTS.md instructions', '2026-06-03T00:00:00.000Z')",
+      [emptyConvId, GLOBAL_PROJECT_ID]
+    )
+    db.run(
+      'INSERT INTO messages (id, conversation_id, role, content, sequence) VALUES (?, ?, ?, ?, ?)',
+      ['jm1', emptyConvId, 'user', '<environment_context><shell>pwsh</shell></environment_context>', 0]
+    )
+
+    // Non-Codex conversation must stay untouched even with similar text
+    const otherId = 'agy-keep'
+    db.run(
+      'INSERT INTO conversations (id, project_id, agent_id, external_id, title, imported_at) ' +
+        "VALUES (?, ?, 'antigravity', 'ext-a1', '<environment_context> note', '2026-06-03T00:00:00.000Z')",
+      [otherId, GLOBAL_PROJECT_ID]
+    )
+    db.run(
+      'INSERT INTO messages (id, conversation_id, role, content, sequence) VALUES (?, ?, ?, ?, ?)',
+      ['am1', otherId, 'user', '<environment_context> literal user question', 0]
+    )
+
+    const res = sanitizeStoredCodexConversations(db)
+    expect(res.deletedMessages).toBe(2)
+    expect(res.deletedConversations).toBe(1)
+    expect(res.updatedTitles).toBe(1)
+
+    const cleaned = getConversation(db, convId)
+    expect(cleaned?.title).toBe('你好，你是什么模型')
+    expect(listMessages(db, convId)).toHaveLength(2)
+    expect(getConversation(db, emptyConvId)).toBeNull()
+    expect(getConversation(db, otherId)?.title).toBe('<environment_context> note')
+    expect(listMessages(db, otherId)).toHaveLength(1)
+
+    // Second run is a clean no-op
+    expect(sanitizeStoredCodexConversations(db)).toEqual({
+      cleanedMessages: 0,
+      deletedMessages: 0,
+      updatedTitles: 0,
+      deletedConversations: 0
+    })
   })
 })

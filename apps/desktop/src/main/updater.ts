@@ -3,9 +3,9 @@
  * builds only — `pnpm dev` never checks. electron-builder emits the
  * latest.yml + blockmap alongside the installer on tagged CI builds.
  *
- * Flow: 检查更新 → auto-download in background (with percent) →
- * "重启并安装" (quitAndInstall). All handlers return the standard
- * IpcResult envelope; the renderer polls update:state while a download runs.
+ * Flow: 检查更新 → notify 'available' → user confirms 下载 → background download
+ * (with percent) → "重启并安装" (quitAndInstall). All handlers return the
+ * standard IpcResult envelope; the renderer polls update:state while downloading.
  */
 
 import { app, ipcMain, shell } from 'electron'
@@ -57,6 +57,7 @@ function err(e: unknown): { ok: false; error: { code: string; message: string } 
 interface ElectronUpdaterLike {
   autoDownload: boolean
   checkForUpdates(): Promise<{ updateInfo?: { version?: string } } | null>
+  downloadUpdate(): Promise<unknown>
   on(event: string, cb: (arg?: unknown) => void): unknown
   quitAndInstall(isSilent?: boolean, isForceRunAfter?: boolean): void
 }
@@ -111,9 +112,12 @@ export function registerUpdaterIpc(): void {
 
   ipcMain.handle('update:check', async () => {
     try {
+      if (lastState.phase === 'downloading' || lastState.phase === 'downloaded') {
+        return ok(lastState)
+      }
       setState({ phase: 'checking' })
       const autoUpdater = await loadAutoUpdater()
-      autoUpdater.autoDownload = true // download in background; user clicks 重启安装
+      autoUpdater.autoDownload = false // ask user before downloading
       wireEvents(autoUpdater)
       const result = (await autoUpdater.checkForUpdates()) as {
         updateInfo?: { version?: string }
@@ -125,9 +129,6 @@ export function registerUpdaterIpc(): void {
         setState(s)
         return ok(s)
       }
-      // an update exists; the background download is running. Return
-      // 'available' now — the renderer polls update:state to follow
-      // downloading → downloaded.
       const s: UpdateState = {
         phase: 'available',
         version: latest,
@@ -140,6 +141,50 @@ export function registerUpdaterIpc(): void {
       setState(s)
       return err(e)
     }
+  })
+
+  ipcMain.handle('update:download', async () => {
+    try {
+      if (lastState.phase === 'downloading' || lastState.phase === 'downloaded') {
+        return ok(lastState)
+      }
+      const autoUpdater = await loadAutoUpdater()
+      autoUpdater.autoDownload = false
+      wireEvents(autoUpdater)
+
+      let targetVersion = lastState.phase === 'available' ? lastState.version : ''
+      if (!targetVersion) {
+        const result = (await autoUpdater.checkForUpdates()) as {
+          updateInfo?: { version?: string }
+        } | null
+        const latest = String(result?.updateInfo?.version ?? '')
+        const current = app.getVersion()
+        if (!latest || !isNewer(latest, current)) {
+          const s: UpdateState = { phase: 'up-to-date', version: current }
+          setState(s)
+          return ok(s)
+        }
+        targetVersion = latest
+      }
+
+      const next: UpdateState = { phase: 'downloading', version: targetVersion, percent: 0 }
+      setState(next)
+      void autoUpdater.downloadUpdate().catch((e) => {
+        setState({ phase: 'error', message: String(e) })
+      })
+      return ok(next)
+    } catch (e) {
+      const s: UpdateState = { phase: 'error', message: String(e) }
+      setState(s)
+      return err(e)
+    }
+  })
+
+  ipcMain.handle('update:dismiss', () => {
+    if (lastState.phase === 'available' || lastState.phase === 'error') {
+      setState({ phase: 'idle' })
+    }
+    return ok(lastState)
   })
 
   ipcMain.handle('update:install', () => {

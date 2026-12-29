@@ -14,7 +14,7 @@ import { GLOBAL_PROJECT_ID } from '@cross-agent-sync/shared'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { importConversation, type AgentId } from './import'
-import type { NormalizedConversation, SourceSummary } from './model'
+import { PARSER_VERSION, type NormalizedConversation, type SourceSummary } from './model'
 import type { ImportProgress } from './project-import'
 import { listZcodeSessions, loadZcodeSession } from './sources/zcode'
 import {
@@ -22,6 +22,7 @@ import {
   listCodexThreads,
   loadCodexThread,
   loadScanCacheFile,
+  sanitizeStoredCodexConversations,
   saveScanCacheFile,
   type ScanCache
 } from './sources/codex'
@@ -178,12 +179,37 @@ export async function syncAllConversationsAsync(
     existingMap.set(`${r.agentId}:${r.externalId}`, ts)
   }
 
+  // Legacy Codex rows (missing cwd/updated_at, boilerplate title, or older parser version)
+  // are queued for re-parsing so they backfill clean text, titles, cwd, and timestamps.
+  const needsReparse = new Set<string>()
+  const parserNeedle = `%"parser":"${PARSER_VERSION}"%`
+  for (const r of db.all<{ externalId: string | null }>(
+    `SELECT c.external_id AS "externalId" FROM conversations c
+     WHERE c.agent_id = 'codex' AND c.external_id IS NOT NULL AND (
+       c.updated_at IS NULL OR c.cwd IS NULL OR
+       c.title LIKE '<%' OR c.title LIKE '# AGENTS.md%' OR c.title LIKE 'Distinguish instructions%' OR
+       EXISTS (
+         SELECT 1 FROM messages m
+         WHERE m.conversation_id = c.id AND (m.content_json IS NULL OR m.content_json NOT LIKE ?)
+       )
+     )`,
+    [parserNeedle]
+  )) {
+    if (r.externalId) needsReparse.add(`codex:${r.externalId}`)
+  }
+
   const candidates: Array<{ agentId: AgentId; summary: SourceSummary }> = []
   let skipped = 0
   for (const agentId of Object.keys(enumerated.byAgent) as AgentId[]) {
     for (const s of enumerated.byAgent[agentId]) {
-      const existingMs = existingMap.get(`${agentId}:${s.externalId}`)
-      if (existingMs !== undefined && !opts.force && s.updatedAt <= existingMs + 1000) {
+      const key = `${agentId}:${s.externalId}`
+      const existingMs = existingMap.get(key)
+      if (
+        existingMs !== undefined &&
+        !opts.force &&
+        !needsReparse.has(key) &&
+        s.updatedAt <= existingMs + 1000
+      ) {
         skipped++
         continue
       }
@@ -242,6 +268,12 @@ export async function syncAllConversationsAsync(
     })
   }
 
+  try {
+    sanitizeStoredCodexConversations(db)
+  } catch (e) {
+    console.error('[conv] global-sync sanitize codex failed:', e)
+  }
+
   lastSyncByDb.set(db, Date.now())
   return { imported, updated, skipped, throttled: false, errors }
 }
@@ -280,12 +312,37 @@ export function syncRecentFromSources(db: Db, opts: LiveSyncOptions = {}): LiveS
     existingMap.set(`${r.agentId}:${r.externalId}`, ts)
   }
 
+  // Legacy Codex rows (missing cwd/updated_at, boilerplate title, or older parser version)
+  // are queued for re-parsing so they backfill clean text, titles, cwd, and timestamps.
+  const needsReparse = new Set<string>()
+  const parserNeedle = `%"parser":"${PARSER_VERSION}"%`
+  for (const r of db.all<{ externalId: string | null }>(
+    `SELECT c.external_id AS "externalId" FROM conversations c
+     WHERE c.agent_id = 'codex' AND c.external_id IS NOT NULL AND (
+       c.updated_at IS NULL OR c.cwd IS NULL OR
+       c.title LIKE '<%' OR c.title LIKE '# AGENTS.md%' OR c.title LIKE 'Distinguish instructions%' OR
+       EXISTS (
+         SELECT 1 FROM messages m
+         WHERE m.conversation_id = c.id AND (m.content_json IS NULL OR m.content_json NOT LIKE ?)
+       )
+     )`,
+    [parserNeedle]
+  )) {
+    if (r.externalId) needsReparse.add(`codex:${r.externalId}`)
+  }
+
   const candidates: Array<{ agentId: AgentId; summary: SourceSummary }> = []
   let skipped = 0
   for (const agentId of Object.keys(enumerated.byAgent) as AgentId[]) {
     for (const s of enumerated.byAgent[agentId]) {
-      const existingMs = existingMap.get(`${agentId}:${s.externalId}`)
-      if (existingMs !== undefined && !opts.force && s.updatedAt <= existingMs + 1000) {
+      const key = `${agentId}:${s.externalId}`
+      const existingMs = existingMap.get(key)
+      if (
+        existingMs !== undefined &&
+        !opts.force &&
+        !needsReparse.has(key) &&
+        s.updatedAt <= existingMs + 1000
+      ) {
         skipped++
         continue
       }
@@ -326,6 +383,12 @@ export function syncRecentFromSources(db: Db, opts: LiveSyncOptions = {}): LiveS
       errors++
       console.error(`[cas-mcp] live-sync ${item.agentId}:${item.summary.externalId} failed:`, e)
     }
+  }
+
+  try {
+    sanitizeStoredCodexConversations(db)
+  } catch (e) {
+    console.error('[conv] global-sync sanitize codex failed:', e)
   }
 
   lastSyncByDb.set(db, Date.now())

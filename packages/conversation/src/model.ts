@@ -5,7 +5,7 @@
  * never instructions.
  */
 
-export const PARSER_VERSION = 'codex-zcode-v1'
+export const PARSER_VERSION = 'codex-zcode-v2'
 
 export type NormalizedRole = 'user' | 'assistant' | 'tool' | 'system' | 'unknown'
 

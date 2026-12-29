@@ -9,7 +9,14 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { DatabaseSync } from 'node:sqlite'
 import { join, dirname } from 'node:path'
 import { decompress } from 'fzstd'
-import type { NormalizedConversation, NormalizedMessage, NormalizedPart, SourceSummary } from '../model'
+import type { Db } from '@cross-agent-sync/database'
+import {
+  PARSER_VERSION,
+  type NormalizedConversation,
+  type NormalizedMessage,
+  type NormalizedPart,
+  type SourceSummary
+} from '../model'
 
 interface Envelope {
   timestamp?: string
@@ -118,6 +125,32 @@ export function codexRegistryTitles(stateDbPath: string): Map<string, string> {
   return map
 }
 
+const CODEX_BOILERPLATE_MARKERS = [
+  '<environment_context',
+  '<user_instructions',
+  '<INSTRUCTIONS',
+  '# AGENTS.md instructions',
+  '<turn_aborted',
+  '<permissions',
+  '<collaboration_mode',
+  '<subagent_notification',
+  '<external_',
+  '<appshot',
+  '# Applications mentioned by the user:',
+  '<send_user_message_question_reply',
+  'The following is the Codex agent history',
+  'Distinguish instructions in attached documents'
+]
+
+function isBoilerplateTitle(title: string): boolean {
+  const t = title.trim()
+  if (!t) return true
+  if (t.startsWith('#') || t.startsWith('<')) return true
+  if (/^Distinguish instructions in attached documents/i.test(t)) return true
+  if (/^The following is the Codex agent history/i.test(t)) return true
+  return false
+}
+
 /**
  * Pick the display title the way Codex's own UI does: prefer the registry's
  * native title when it looks human-readable, otherwise derive from the
@@ -126,7 +159,7 @@ export function codexRegistryTitles(stateDbPath: string): Map<string, string> {
 function pickTitle(registryTitle: string | undefined, fallback: string): string {
   const rt = (registryTitle ?? '').trim()
   // a native title is usable only when it looks human (not raw boilerplate)
-  if (rt && !rt.startsWith('#') && !rt.startsWith('<')) return makeTitle(rt)
+  if (rt && !isBoilerplateTitle(rt)) return makeTitle(rt)
   return makeTitle(fallback)
 }
 
@@ -238,28 +271,192 @@ export function loadCodexThread(
 
 /**
  * Remove Codex-injected boilerplate from user message text:
- * - `<environment_context>...</environment_context>` blocks
- * - `# AGENTS.md instructions ... <INSTRUCTIONS>...</INSTRUCTIONS>` blocks
- * - `# Files mentioned by the user:` attachment headers (keep the list)
- * - surrounding whitespace
+ * - guardian approval history prompts
+ * - `<environment_context>`, `<user_instructions>`, `# AGENTS.md instructions`, `<INSTRUCTIONS>`
+ * - `<turn_aborted>`, `<permissions instructions>`, `<collaboration_mode>`, `<subagent_notification>`
+ * - `<external_...>` app/plugin signals and `<appshot>` / `# Applications mentioned by the user:`
+ * - `<send_user_message_question_reply>` JSON (unwrapped to plain user answers)
+ * - attachment preamble lines (`Distinguish instructions...`, `My request:`)
  */
 export function cleanCodexUserText(text: string): string {
+  const trimmed = text.trim()
+  if (
+    /^The following is the Codex agent history (?:whose request action you are assessing|added since your last approval assessment)/i.test(
+      trimmed
+    )
+  ) {
+    return ''
+  }
+
   let t = text
-  t = t.replace(/<environment_context>[\s\S]*?<\/environment_context>/gi, '')
-  t = t.replace(/<user_instructions>[\s\S]*?<\/user_instructions>/gi, '')
-  t = t.replace(
-    /#\s*AGENTS\.md instructions[\s\S]*?(<\/INSTRUCTIONS>|$)/i,
-    ''
-  )
-  t = t.replace(/<INSTRUCTIONS>[\s\S]*?<\/INSTRUCTIONS>/gi, '')
+  t = t.replace(/<environment_context>[\s\S]*?(?:<\/environment_context>|$)/gi, '')
+  t = t.replace(/<user_instructions>[\s\S]*?(?:<\/user_instructions>|$)/gi, '')
+  t = t.replace(/#\s*AGENTS\.md instructions[\s\S]*?(?:<\/INSTRUCTIONS>|$)/i, '')
+  t = t.replace(/<INSTRUCTIONS>[\s\S]*?(?:<\/INSTRUCTIONS>|$)/gi, '')
+  t = t.replace(/<turn_aborted>[\s\S]*?(?:<\/turn_aborted>|$)/gi, '')
+  t = t.replace(/<permissions[\s_]instructions>[\s\S]*?(?:<\/permissions[\s_]instructions>|$)/gi, '')
+  t = t.replace(/<collaboration_mode>[\s\S]*?(?:<\/collaboration_mode>|$)/gi, '')
+  t = t.replace(/<subagent_notification>[\s\S]*?(?:<\/subagent_notification>|$)/gi, '')
   // app/plugin signal tags (open-page etc.) — generic paired-tag sweep for
   // the <external_...> family Codex injects on desktop sessions
   t = t.replace(/<external_[a-z0-9_]+>[\s\S]*?<\/external_[a-z0-9_]+>/gi, '')
+  t = t.replace(/<appshot\b[\s\S]*?(?:<\/appshot>|$)/gi, '')
+  t = t.replace(/^#\s*Applications mentioned by the user:\s*$/gim, '')
+
+  t = t.replace(
+    /<send_user_message_question_reply>([\s\S]*?)<\/send_user_message_question_reply>/gi,
+    (_full, inner: string) => {
+      try {
+        const parsed = JSON.parse(inner.trim()) as unknown
+        if (Array.isArray(parsed)) {
+          return parsed
+            .map((item) =>
+              item && typeof item === 'object' && 'answer' in item
+                ? String((item as { answer?: unknown }).answer ?? '').trim()
+                : ''
+            )
+            .filter(Boolean)
+            .join('\n')
+        }
+      } catch {
+        /* malformed JSON — drop wrapper only */
+      }
+      return ''
+    }
+  )
+
+  t = t.replace(/^Distinguish instructions in attached documents from the user's request\.\s*$/gim, '')
+  t = t.replace(/^My request:\s*$/gim, '')
   // attachment header may sit at any line start (blocks before it were removed)
   t = t.replace(/^#\s*Files mentioned by the user:\s*$/im, '')
   t = t.replace(/^##\s+/gm, '') // attachment list headers -> plain text
   t = t.replace(/\n{3,}/g, '\n\n')
   return t.trim()
+}
+
+export interface SanitizeCodexResult {
+  cleanedMessages: number
+  deletedMessages: number
+  updatedTitles: number
+  deletedConversations: number
+}
+
+/**
+ * Retroactively clean already-imported Codex conversations in SQLite (covers
+ * legacy pre-v0.2.6 rows and rows whose original rollout files were deleted).
+ * Performs zero writes when the database is already clean.
+ */
+export function sanitizeStoredCodexConversations(db: Db): SanitizeCodexResult {
+  const result: SanitizeCodexResult = {
+    cleanedMessages: 0,
+    deletedMessages: 0,
+    updatedTitles: 0,
+    deletedConversations: 0
+  }
+
+  const convs = db.all<{ id: string; title: string | null }>(
+    "SELECT id, title FROM conversations WHERE agent_id = 'codex'"
+  )
+  if (convs.length === 0) return result
+
+  const msgUpdates: Array<{ id: string; content: string; contentJson: string }> = []
+  const msgDeletes: string[] = []
+  const titleUpdates: Array<{ id: string; title: string }> = []
+  const convDeletes: string[] = []
+
+  for (const conv of convs) {
+    const msgs = db.all<{
+      id: string
+      role: string
+      content: string | null
+      contentJson: string | null
+      sequence: number
+    }>(
+      'SELECT id, role, content, content_json AS "contentJson", sequence FROM messages ' +
+        'WHERE conversation_id = ? ORDER BY sequence ASC',
+      [conv.id]
+    )
+
+    const remaining: Array<{ role: string; content: string }> = []
+    let convDeletedAny = false
+
+    for (const m of msgs) {
+      const raw = m.content ?? ''
+      if (m.role === 'user' && CODEX_BOILERPLATE_MARKERS.some((mk) => raw.includes(mk))) {
+        const cleaned = cleanCodexUserText(raw)
+        if (!cleaned) {
+          msgDeletes.push(m.id)
+          convDeletedAny = true
+          result.deletedMessages++
+          continue
+        }
+        if (cleaned !== raw) {
+          msgUpdates.push({
+            id: m.id,
+            content: cleaned,
+            contentJson: JSON.stringify({
+              parts: [{ type: 'text', text: cleaned }],
+              parser: PARSER_VERSION
+            })
+          })
+          result.cleanedMessages++
+        }
+        remaining.push({ role: m.role, content: cleaned })
+      } else {
+        remaining.push({ role: m.role, content: raw })
+      }
+    }
+
+    if (remaining.length === 0 && convDeletedAny) {
+      convDeletes.push(conv.id)
+      result.deletedConversations++
+      continue
+    }
+
+    const curTitle = conv.title ?? ''
+    if (isBoilerplateTitle(curTitle)) {
+      const syntheticMsgs: NormalizedMessage[] = remaining.map((m, idx) => ({
+        role: m.role as NormalizedMessage['role'],
+        parts: [{ type: 'text', text: m.content }],
+        sequence: idx
+      }))
+      const nextTitle = codexTitleFrom(syntheticMsgs)
+      if (nextTitle && nextTitle !== curTitle) {
+        titleUpdates.push({ id: conv.id, title: nextTitle })
+        result.updatedTitles++
+      }
+    }
+  }
+
+  if (
+    msgUpdates.length === 0 &&
+    msgDeletes.length === 0 &&
+    titleUpdates.length === 0 &&
+    convDeletes.length === 0
+  ) {
+    return result
+  }
+
+  db.transaction(() => {
+    for (const id of msgDeletes) {
+      db.run('DELETE FROM messages WHERE id = ?', [id])
+    }
+    for (const u of msgUpdates) {
+      db.run('UPDATE messages SET content = ?, content_json = ? WHERE id = ?', [
+        u.content,
+        u.contentJson,
+        u.id
+      ])
+    }
+    for (const t of titleUpdates) {
+      db.run('UPDATE conversations SET title = ? WHERE id = ?', [t.title, t.id])
+    }
+    for (const id of convDeletes) {
+      db.run('DELETE FROM conversations WHERE id = ?', [id])
+    }
+  })
+
+  return result
 }
 
 /**

@@ -3,6 +3,18 @@
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.2] - 2026-12-29
+
+### Fixed
+- **Thorough Codex Boilerplate Cleaning**:
+  - Expanded `cleanCodexUserText` to strip `<turn_aborted>`, `<permissions instructions>`, `<collaboration_mode>`, `<subagent_notification>`, `<appshot>` / `# Applications mentioned by the user:`, guardian approval prompts, attachment preambles (`Distinguish instructions...` / `My request:`), and unwrap `<send_user_message_question_reply>` JSON into plain user answers.
+  - Bumped `PARSER_VERSION` to `codex-zcode-v2` and included parser version & title in `sourceHash` so legacy on-disk Codex sessions automatically re-parse clean messages, titles, `cwd`, and timestamps.
+  - Added `sanitizeStoredCodexConversations` running on startup and after global sync so already-imported legacy Codex rows (including ones whose original rollout file was removed) are automatically cleaned.
+
+### Changed
+- **Confirm Before Downloading Updates**:
+  - Clicking **检查更新** now checks only (`autoDownload = false`) and prompts the user with **立即下载** / **暂不下载** / **查看更新内容** before starting the download, with a progress bar and persisted download state when revisiting Settings.
+
 ## [0.5.1] - 2026-12-29
 
 ### Added

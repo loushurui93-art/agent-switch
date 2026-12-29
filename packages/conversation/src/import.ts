@@ -33,7 +33,11 @@ export function ensureAgents(db: Db): void {
 
 export function sourceHash(conv: NormalizedConversation): string {
   return createHash('sha256')
+    .update(PARSER_VERSION)
+    .update('\u0000')
     .update(conv.externalId)
+    .update('\u0000')
+    .update(conv.title ?? '')
     .update('\u0000')
     .update(String(conv.messages.length))
     .update('\u0000')

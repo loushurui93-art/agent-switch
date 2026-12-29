@@ -54,17 +54,50 @@ export default function SettingsPage({
     }
   }
 
+  const startPolling = (): void => {
+    stopPolling()
+    pollTimer.current = setInterval(async () => {
+      try {
+        const st = await api.update.state()
+        setUpdateState(st)
+        if (
+          st.phase === 'up-to-date' ||
+          st.phase === 'downloaded' ||
+          st.phase === 'error' ||
+          st.phase === 'idle'
+        ) {
+          stopPolling()
+          setUpdateBusy(false)
+        }
+      } catch {
+        /* transient */
+      }
+    }, 800)
+  }
+
   useEffect(() => {
     void (async () => {
       try {
-        const [p, list] = await Promise.all([api.prefs.get(), api.data.listBackups()])
+        const [p, list, up] = await Promise.all([
+          api.prefs.get(),
+          api.data.listBackups(),
+          api.update.state().catch(() => null)
+        ])
         setPrefs(p)
         setBackups(list)
+        if (up && up.phase !== 'idle') {
+          setUpdateState(up)
+          if (up.phase === 'downloading') {
+            setUpdateBusy(true)
+            startPolling()
+          }
+        }
       } catch {
         /* ignore */
       }
     })()
     return stopPolling
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const updatePref = async (patch: Partial<AppPrefs>): Promise<void> => {
@@ -84,24 +117,12 @@ export default function SettingsPage({
   const checkUpdate = async (): Promise<void> => {
     setUpdateBusy(true)
     setError(null)
-    setUpdateState(null)
+    stopPolling()
     try {
       const s = await api.update.check()
       setUpdateState(s)
-      if (s.phase === 'available') {
-        stopPolling()
-        pollTimer.current = setInterval(async () => {
-          try {
-            const st = await api.update.state()
-            setUpdateState(st)
-            if (st.phase === 'up-to-date' || st.phase === 'downloaded' || st.phase === 'error') {
-              stopPolling()
-              setUpdateBusy(false)
-            }
-          } catch {
-            /* transient */
-          }
-        }, 1000)
+      if (s.phase === 'downloading') {
+        startPolling()
       } else {
         setUpdateBusy(false)
       }
@@ -109,6 +130,34 @@ export default function SettingsPage({
       setError(friendlyError(e))
       setUpdateBusy(false)
     }
+  }
+
+  const startDownload = async (): Promise<void> => {
+    setUpdateBusy(true)
+    setError(null)
+    try {
+      const s = await api.update.download()
+      setUpdateState(s)
+      if (s.phase === 'downloading') {
+        startPolling()
+      } else {
+        setUpdateBusy(false)
+      }
+    } catch (e) {
+      setError(friendlyError(e))
+      setUpdateBusy(false)
+    }
+  }
+
+  const dismissUpdate = async (): Promise<void> => {
+    stopPolling()
+    setUpdateBusy(false)
+    try {
+      await api.update.dismiss()
+    } catch {
+      /* ignore */
+    }
+    setUpdateState(null)
   }
 
   const runHealthCheck = async (): Promise<void> => {
@@ -245,25 +294,72 @@ export default function SettingsPage({
             )}
             <button
               onClick={() => void checkUpdate()}
-              disabled={updateBusy}
+              disabled={updateBusy || updateState?.phase === 'downloading'}
               className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${updateBusy ? 'animate-spin' : ''}`} />
-              {updateBusy ? '检查中…' : '检查更新'}
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${updateBusy && updateState?.phase !== 'downloading' ? 'animate-spin' : ''}`}
+              />
+              {updateState?.phase === 'downloading'
+                ? '下载中…'
+                : updateBusy
+                  ? '检查中…'
+                  : '检查更新'}
             </button>
           </div>
         </div>
-        {updateState && (
-          <div className="mt-3 text-xs text-[var(--text-secondary)]">
-            {updateState.phase === 'up-to-date' && `已经是最新版本（v${updateState.version}）。`}
-            {updateState.phase === 'available' && `发现新版本 v${updateState.version}，正在下载…`}
-            {updateState.phase === 'downloading' &&
-              `正在下载新版本 v${updateState.version}（${updateState.percent}%）`}
-            {updateState.phase === 'downloaded' &&
-              `新版本 v${updateState.version} 已准备好，点上方按钮重启即可完成升级。`}
-            {updateState.phase === 'error' && `检查更新失败：${updateState.message}`}
+        {updateState?.phase === 'available' && (
+          <div className="mt-4 rounded-xl border border-[var(--accent)]/30 bg-[var(--accent-soft)]/45 p-4">
+            <div className="text-sm font-medium text-[var(--text-primary)]">
+              发现新版本 v{updateState.version}，是否下载此次更新？
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                onClick={() => void startDownload()}
+                className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-ink)] transition-colors hover:bg-[var(--accent-hover)]"
+              >
+                <Download className="h-3.5 w-3.5" />
+                立即下载 v{updateState.version}
+              </button>
+              <button
+                onClick={() => void dismissUpdate()}
+                className="cursor-pointer rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                暂不下载
+              </button>
+              <button
+                onClick={() => void api.update.openRelease(updateState.version)}
+                className="ml-auto cursor-pointer text-xs font-medium text-[var(--accent)] hover:underline"
+              >
+                查看更新内容
+              </button>
+            </div>
           </div>
         )}
+        {updateState?.phase === 'downloading' && (
+          <div className="mt-3 space-y-1.5">
+            <div className="flex items-center justify-between text-xs text-[var(--text-secondary)]">
+              <span>正在下载新版本 v{updateState.version}…</span>
+              <span className="tabular-nums text-[var(--text-muted)]">{updateState.percent}%</span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg-subtle)]">
+              <div
+                className="h-full rounded-full bg-[var(--accent)] transition-all duration-200"
+                style={{ width: `${Math.min(100, Math.max(0, updateState.percent))}%` }}
+              />
+            </div>
+          </div>
+        )}
+        {updateState &&
+          updateState.phase !== 'available' &&
+          updateState.phase !== 'downloading' && (
+            <div className="mt-3 text-xs text-[var(--text-secondary)]">
+              {updateState.phase === 'up-to-date' && `已经是最新版本（v${updateState.version}）。`}
+              {updateState.phase === 'downloaded' &&
+                `新版本 v${updateState.version} 已准备好，点上方按钮重启即可完成升级。`}
+              {updateState.phase === 'error' && `检查更新失败：${updateState.message}`}
+            </div>
+          )}
       </section>
 
       {/* Health Check */}

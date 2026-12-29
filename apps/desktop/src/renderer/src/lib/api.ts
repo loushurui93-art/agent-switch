@@ -174,6 +174,8 @@ export const api = {
   },
   update: {
     check: () => call<UpdateState>(A.update.check()),
+    download: () => call<UpdateState>(A.update.download()),
+    dismiss: () => call<UpdateState>(A.update.dismiss()),
     state: () => call<UpdateState>(A.update.state()),
     install: () => call<{ installing: boolean }>(A.update.install()),
     openRelease: (version: string) => call<boolean>(A.update.openRelease(version))
