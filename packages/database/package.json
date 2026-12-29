@@ -1,6 +1,6 @@
 {
-  "name": "@cross-agent-sync/database",
-  "version": "0.5.4",
+  "name": "@agent-switch/database",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@cross-agent-sync/shared": "workspace:*"
+    "@agent-switch/shared": "workspace:*"
   },
   "devDependencies": {
     "typescript": "^5.9.3",

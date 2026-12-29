@@ -1,24 +1,24 @@
 {
-  "name": "@cross-agent-sync/mcp-server",
-  "version": "0.5.4",
+  "name": "@agent-switch/mcp-server",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "bin": {
-    "cas-mcp": "./src/start.ts"
+    "agent-switch-mcp": "./src/start.ts"
   },
   "exports": {
     ".": "./src/index.ts"
   },
   "scripts": {
-    "build": "esbuild src/start.ts --bundle --platform=node --format=esm --target=node22 --sourcemap --outfile=dist/start.js --banner:js=\"import { createRequire as __casCreateRequire } from 'node:module'; const require = __casCreateRequire(import.meta.url);\" && node scripts/fix-node-prefix.mjs",
+    "build": "esbuild src/start.ts --bundle --platform=node --format=esm --target=node22 --sourcemap --outfile=dist/start.js --banner:js=\"import { createRequire as __asCreateRequire } from 'node:module'; const require = __asCreateRequire(import.meta.url);\" && node scripts/fix-node-prefix.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@cross-agent-sync/conversation": "workspace:*",
-    "@cross-agent-sync/core": "workspace:*",
-    "@cross-agent-sync/database": "workspace:*",
-    "@cross-agent-sync/shared": "workspace:*",
+    "@agent-switch/conversation": "workspace:*",
+    "@agent-switch/core": "workspace:*",
+    "@agent-switch/database": "workspace:*",
+    "@agent-switch/shared": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.2",
     "zod": "^3.25.76"
   },

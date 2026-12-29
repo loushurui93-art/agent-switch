@@ -10,10 +10,10 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-const userData = mkdtempSync(join(tmpdir(), 'cas-verify-user-'))
+const userData = mkdtempSync(join(tmpdir(), 'as-verify-user-'))
 const app = await electron.launch({
   args: ['.'],
-  env: { ...process.env, CAS_E2E_DIR: userData, NODE_ENV: 'production' }
+  env: { ...process.env, AGENT_SWITCH_E2E_DIR: userData, NODE_ENV: 'production' }
 })
 const page = await app.firstWindow()
 await page.waitForLoadState('domcontentloaded')

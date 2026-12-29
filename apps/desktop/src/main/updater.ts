@@ -28,7 +28,7 @@ function setState(s: UpdateState): void {
 }
 
 export function releaseUrlFor(version: string): string {
-  return `https://github.com/loushurui93-art/cross-agent-sync/releases/tag/v${version}`
+  return `https://github.com/loushurui93-art/agent-switch/releases/tag/v${version}`
 }
 
 export function openReleasePage(version: string): void {

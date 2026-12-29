@@ -1,7 +1,7 @@
-# Cross-Agent Sync 下一步升级开发指导文档
+# Agent Switch 下一步升级开发指导文档
 
 > **核心目标**：让共享上下文**自己拼装、不腐烂**；让桌面软件**平时隐身、切换工具时点一下就能接力**。  
-> **适用仓库**：`cross-agent-sync`（基于当前 Monorepo 结构：`packages/database`、`packages/core`、`packages/mcp-server`、`packages/conversation`、`packages/git-service`、`packages/adapters/*`、`apps/desktop`）
+> **适用仓库**：`agent-switch`（基于当前 Monorepo 结构：`packages/database`、`packages/core`、`packages/mcp-server`、`packages/conversation`、`packages/git-service`、`packages/adapters/*`、`apps/desktop`）
 
 ---
 
@@ -12,7 +12,7 @@
 1. **零外部 API 成本、免 Docker**：所有存储、同步、检索与向量能力均纯本地运行。
 2. **明文可控、零黑盒**：核心项目记忆与全局个人习惯均以人类可读可改的 Markdown 为唯一正文源，SQLite 只做索引与结构化加速。
 3. **不重复造轮子**：只做“项目动态上下文 + 跨工具历史对话 + 接力工作流”，代码 AST 与函数调用链交由可选搭档 `Codebase Memory MCP` 协同完成。
-4. **控制协议体积**：自动写入项目根目录的 `AGENTS.md` 接力协议必须保持精简（严格远低于 Antigravity 的单文件 24 KB 限制），长内容一律留在 `.agent-sync/` 中按需通过 MCP 拉取。
+4. **控制协议体积**：自动写入项目根目录的 `AGENTS.md` 接力协议必须保持精简（严格远低于 Antigravity 的单文件 24 KB 限制），长内容一律留在 `.agent-switch/` 中按需通过 MCP 拉取。
 
 ---
 
@@ -25,7 +25,7 @@
 - **核心能力设计**：
   - 新增只读 MCP 工具 `get_work_briefing({ project_path, budget?: 'compact' | 'detailed', include_conversations?: number })`。
   - 默认 `compact`（约 1500 tokens 上限）一次返回 7 块结构化拼盘：
-    1. 项目定位与当前开发态摘要（`.agent-sync/context/overview.md` + `development-state.md`）
+    1. 项目定位与当前开发态摘要（`.agent-switch/context/overview.md` + `development-state.md`）
     2. 最新交接单（或**自动兜底快照**）
     3. 实时 Git 现场（当前分支、最近 5 条 commit、未提交改动文件列表）
     4. 仅 `in_progress` / `blocked` 状态的活跃任务
@@ -45,11 +45,11 @@
 
 ### 2. 双层记忆架构：项目记忆 + 全局个人记忆
 
-**解决的问题**：当前记忆全部绑定在单个项目仓库（`.agent-sync/`），每开一个新项目都要重复向不同 Agent 交代个人习惯（如 Windows + PowerShell、pnpm、中文注释、代码品味）。
+**解决的问题**：当前记忆全部绑定在单个项目仓库（`.agent-switch/`），每开一个新项目都要重复向不同 Agent 交代个人习惯（如 Windows + PowerShell、pnpm、中文注释、代码品味）。
 
 - **核心能力设计**：
-  - **项目层（Project Memory）**：继续留在 `<repo>/.agent-sync/`，随代码仓库走，可进 Git。
-  - **个人层（User Global Memory）**：存放在本机用户目录（如 `%APPDATA%/Cross-Agent Sync/user-memory/` 或 `~/.cross-agent-sync/user-memory/`），按主题拆成明文 Markdown（`style.md`、`environment.md`、`workflow.md`），仅本机私有，不进项目仓库。
+  - **项目层（Project Memory）**：继续留在 `<repo>/.agent-switch/`，随代码仓库走，可进 Git。
+  - **个人层（User Global Memory）**：存放在本机用户目录（如 `%APPDATA%/Agent Switch/user-memory/` 或 `~/.agent-switch/user-memory/`），按主题拆成明文 Markdown（`style.md`、`environment.md`、`workflow.md`），仅本机私有，不进项目仓库。
   - 新增 MCP 工具：`get_user_preferences`（读）、`update_user_preference`（写，带审计日志）。
 - **工程落点**：
   - `packages/database/migrations/`：新增 `user_memories` 表索引。
@@ -70,7 +70,7 @@
     - 升级 `record_decision`，支持传入 `supersedes_decision_id`：写入新决策时，自动将旧决策在 SQLite 和对应 `.md` 文件头部标记为 `superseded`，并记录取代关系。
     - `get_work_briefing` 与默认搜索**只返回 `active` 决策**，仅在显式传 `include_superseded: true` 时返回历史变更链。
   - **独立踩坑库（Pitfalls）**：
-    - 在 `.agent-sync/pitfalls/` 下沉淀结构化踩坑记录（字段：`symptom` 现象、`root_cause` 根因、`fix` 解法、`related_files` 关联文件、`status`）。
+    - 在 `.agent-switch/pitfalls/` 下沉淀结构化踩坑记录（字段：`symptom` 现象、`root_cause` 根因、`fix` 解法、`related_files` 关联文件、`status`）。
     - 新增 MCP 工具 `record_pitfall`，同时让 `search_context` 默认覆盖踩坑库。
 - **工程落点**：
   - `packages/database/migrations/`：扩展 `decisions` 表，新增 `pitfalls` 表（或复用文档索引表 + 类型区分）。
@@ -129,7 +129,7 @@
 |---|---|---|---|
 | **Level 0：平时隐形（80%）** | 正常在 Codex / 反重力间切换 | 关闭 Codex → 打开反重力直接说“同步进度接着做” | 后台静默同步 + `AGENTS.md` 协议驱动 AI 自动调 `get_work_briefing` |
 | **Level 1：3 秒接力（15%）** | 想主动把现场/某条对话甩给另一个工具 | 点系统托盘图标或按全局快捷键（如 `Ctrl+Shift+H`）→ 点「一键复制给反重力」→ 粘贴 | Electron 主进程弹出迷你接力浮窗，自动选中最近活跃项目并生成精简接力包 |
-| **Level 2：桌面驾驶舱（5%）** | 翻历史、手动改笔记、标废旧决定、管工具连接 | 打开主窗口操作 | 极简三入口视图，所见即所得编辑并实时同步 `.agent-sync/` |
+| **Level 2：桌面驾驶舱（5%）** | 翻历史、手动改笔记、标废旧决定、管工具连接 | 打开主窗口操作 | 极简三入口视图，所见即所得编辑并实时同步 `.agent-switch/` |
 
 - **工程落点**：
   - `apps/desktop/src/main/index.ts`：新增系统托盘（`Tray`）、后台最小化常驻选项、全局快捷键（`globalShortcut`，支持在设置中自定义或关闭以防冲突）与迷你接力窗口（`BrowserWindow` 轻量浮窗）。
@@ -145,7 +145,7 @@
    - 展示清晰的工具列表 + 唯一主按钮 **「一键全部接通」**（自动备份旧配置 → 写入全局 MCP → 执行连通性验证 → 逐个亮绿灯）。
    - 隐藏配置文件路径与 STDIO 参数（折叠至「高级详情」）。
 2. **第 2 步：自动推荐正在开发的项目**
-   - 复用 `packages/conversation` 与各家适配器，扫描最近 7 天在 Codex / 反重力里活跃过的本地仓库路径，列成复选框清单（例如 `☑ cross-agent-sync`），用户打钩即可一键导入并初始化 `.agent-sync/`，同时支持直接拖入文件夹。
+   - 复用 `packages/conversation` 与各家适配器，扫描最近 7 天在 Codex / 反重力里活跃过的本地仓库路径，列成复选框清单（例如 `☑ agent-switch`），用户打钩即可一键导入并初始化 `.agent-switch/`，同时支持直接拖入文件夹。
 3. **完成提示**：用一句话告知用法——*“以后在 Codex 或反重力里，直接说‘同步一下进度接着做’即可。”*
 
 - **工程落点**：

@@ -35,16 +35,16 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Bundle MCP server
-        run: pnpm --filter @cross-agent-sync/mcp-server build
+        run: pnpm --filter @agent-switch/mcp-server build
 
       - name: Build app bundles (electron-vite)
-        run: pnpm --filter @cross-agent-sync/desktop build
+        run: pnpm --filter @agent-switch/desktop build
 
       # Package locally with --publish never: electron-builder still generates
       # app-update.yml (inside resources) and latest.yml + blockmap + setup.exe
       # in apps/desktop/dist/, avoiding flaky GitHub draft/release API behavior.
       - name: Build Windows installer (no upload)
-        run: pnpm --filter @cross-agent-sync/desktop exec electron-builder --win --publish never
+        run: pnpm --filter @agent-switch/desktop exec electron-builder --win --publish never
         env:
           ELECTRON_BUILDER_BINARIES_MIRROR: https://npmmirror.com/mirrors/electron-builder-binaries/
 
@@ -58,7 +58,7 @@ jobs:
           $tag = $env:GITHUB_REF_NAME
           $ver = $tag.TrimStart('v')
           $dist = 'apps/desktop/dist'
-          $exe = Join-Path $dist "cross-agent-sync-$ver-setup.exe"
+          $exe = Join-Path $dist "agent-switch-$ver-setup.exe"
           $blockmap = "$exe.blockmap"
           $latest = Join-Path $dist 'latest.yml'
           foreach ($f in @($exe, $blockmap, $latest)) {

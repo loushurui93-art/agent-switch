@@ -8,11 +8,11 @@
  * conversation pointers.
  *
  * Note: queries `conversations` / `messages` directly via Db to avoid any
- * circular dependency with `@cross-agent-sync/conversation`.
+ * circular dependency with `@agent-switch/conversation`.
  */
 
-import type { Db } from '@cross-agent-sync/database'
-import { repoStatus, type RepoStatus } from '@cross-agent-sync/git-service'
+import type { Db } from '@agent-switch/database'
+import { repoStatus, type RepoStatus } from '@agent-switch/git-service'
 import { readContext } from './context'
 import { listDecisions, type DecisionRow } from './decisions'
 import { getLatestHandoff, type HandoffRow } from './handoffs'
@@ -348,7 +348,7 @@ export async function buildWorkBriefing(
     '',
     '---',
     '请先简述你对当前进展与目标的理解，然后在此基础上继续推进工作。',
-    '如果需要了解更早的讨论细节或工具执行输出，请用 cross-agent-sync 的 search_conversations / get_conversation 查询原会话的完整历史。'
+    '如果需要了解更早的讨论细节或工具执行输出，请用 agent-switch 的 search_conversations / get_conversation 查询原会话的完整历史。'
   )
 
   return {

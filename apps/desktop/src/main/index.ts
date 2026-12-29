@@ -23,10 +23,10 @@ let quickWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let isQuitting = false
 
-const singleInstanceOk = process.env.CAS_E2E_DIR ? true : app.requestSingleInstanceLock()
+const singleInstanceOk = process.env.AGENT_SWITCH_E2E_DIR ? true : app.requestSingleInstanceLock()
 if (!singleInstanceOk) {
   app.quit()
-} else if (!process.env.CAS_E2E_DIR) {
+} else if (!process.env.AGENT_SWITCH_E2E_DIR) {
   app.on('second-instance', () => showMainWindow())
 }
 
@@ -106,7 +106,7 @@ function toggleQuickRelayWindow(): void {
 }
 
 export function applyRuntimePrefs(prefs: AppPrefs): void {
-  if (process.env.CAS_E2E_DIR) return
+  if (process.env.AGENT_SWITCH_E2E_DIR) return
   globalShortcut.unregisterAll()
   const accel = prefs.quickRelayShortcut.trim()
   if (!accel) return
@@ -121,11 +121,11 @@ export function applyRuntimePrefs(prefs: AppPrefs): void {
 }
 
 function setupTray(): void {
-  if (tray || process.env.CAS_E2E_DIR) return
+  if (tray || process.env.AGENT_SWITCH_E2E_DIR) return
   try {
     const img = nativeImage.createFromPath(icon).resize({ width: 16, height: 16 })
     tray = new Tray(img)
-    tray.setToolTip('Cross-Agent Sync · AI 接力助手')
+    tray.setToolTip('Agent Switch · AI 接力助手')
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: '打开主窗口', click: () => showMainWindow() },
@@ -168,7 +168,7 @@ function createWindow(): void {
   })
 
   mainWindow.on('close', (e) => {
-    if (!isQuitting && !process.env.CAS_E2E_DIR && loadPrefs().minimizeToTray) {
+    if (!isQuitting && !process.env.AGENT_SWITCH_E2E_DIR && loadPrefs().minimizeToTray) {
       e.preventDefault()
       mainWindow?.hide()
     }
@@ -203,11 +203,11 @@ function createWindow(): void {
 
 app.whenReady().then(() => {
   if (!singleInstanceOk) return
-  electronApp.setAppUserModelId('com.cross-agent-sync')
+  electronApp.setAppUserModelId('com.agent-switch')
 
-  // E2E isolation: tests set CAS_E2E_DIR so they never touch real data
-  if (process.env.CAS_E2E_DIR) {
-    app.setPath('userData', process.env.CAS_E2E_DIR)
+  // E2E isolation: tests set AGENT_SWITCH_E2E_DIR so they never touch real data
+  if (process.env.AGENT_SWITCH_E2E_DIR) {
+    app.setPath('userData', process.env.AGENT_SWITCH_E2E_DIR)
   }
 
   app.on('browser-window-created', (_, window) => {
@@ -223,7 +223,7 @@ app.whenReady().then(() => {
   setupTray()
   applyRuntimePrefs(loadPrefs())
   void restartMonitors(db)
-  if (!process.env.CAS_E2E_DIR) setTimeout(() => autoImportAll(db), 2500)
+  if (!process.env.AGENT_SWITCH_E2E_DIR) setTimeout(() => autoImportAll(db), 2500)
 
   app.on('activate', function () {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

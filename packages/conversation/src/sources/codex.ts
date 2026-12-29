@@ -9,7 +9,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { DatabaseSync } from 'node:sqlite'
 import { join, dirname } from 'node:path'
 import { decompress } from 'fzstd'
-import type { Db } from '@cross-agent-sync/database'
+import type { Db } from '@agent-switch/database'
 import {
   PARSER_VERSION,
   type NormalizedConversation,

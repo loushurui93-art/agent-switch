@@ -7,9 +7,9 @@
  * message volumes a single machine produces.
  */
 
-import type { Db } from '@cross-agent-sync/database'
-import { getProject, normalizePathForMatch } from '@cross-agent-sync/core'
-import { GLOBAL_PROJECT_ID, appError } from '@cross-agent-sync/shared'
+import type { Db } from '@agent-switch/database'
+import { getProject, normalizePathForMatch } from '@agent-switch/core'
+import { GLOBAL_PROJECT_ID, appError } from '@agent-switch/shared'
 
 export interface SearchHit {
   snippet: string

@@ -31,7 +31,7 @@ export interface ProjectAgentRow {
   createdAt: string
 }
 
-/** Index over `.agent-sync/` Markdown docs; the file is the body's source of truth. */
+/** Index over `.agent-switch/` Markdown docs; the file is the body's source of truth. */
 export interface ContextIndexRow {
   id: string
   projectId: string

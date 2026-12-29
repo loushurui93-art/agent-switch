@@ -1,4 +1,4 @@
-# ARCHITECTURE — Cross-Agent Sync
+# ARCHITECTURE — Agent Switch
 
 ## 分层
 
@@ -12,12 +12,12 @@ Application Core — project/context/task/handoff/audit/search（不依赖 Elect
    ├─ MCP Server（STDIO，工具只调 Core）
    └─ File/Git Services（Chokidar / 只读 Git）
         │
-Data Layer — SQLite (node:sqlite) + Markdown (.agent-sync/) + JSON
+Data Layer — SQLite (node:sqlite) + Markdown (.agent-switch/) + JSON
 ```
 
 ## 关键约定
 
-- **上下文正文唯一源是项目内 `.agent-sync/**/*.md`**；SQLite 只存索引（相对路径/哈希/版本），避免双写冲突。
+- **上下文正文唯一源是项目内 `.agent-switch/**/*.md`**；SQLite 只存索引（相对路径/哈希/版本），避免双写冲突。
 - **厂商差异只存在于 Adapter 层**；Core 不写 `if (agent === ...)`。
 - **MCP 工具只调 Core**，不绕过权限层直接碰数据库。
 - 所有时间 ISO 8601；写操作走事务；schema 走 migration。

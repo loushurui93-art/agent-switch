@@ -8,7 +8,7 @@ import {
   RefreshCw,
   ShieldCheck
 } from 'lucide-react'
-import type { ProjectRow } from '@cross-agent-sync/core'
+import type { ProjectRow } from '@agent-switch/core'
 import { api, type AgentsStatus, type DoctorFinding, type WritePlan } from '../lib/api'
 import { agentVisual, friendlyError } from '../lib/labels'
 

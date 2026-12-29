@@ -3,7 +3,7 @@
  * launch → create project → edit context → create task → close →
  * relaunch → verify persistence.
  *
- * The app is launched with CAS_E2E_DIR pointing at a throwaway userData
+ * The app is launched with AGENT_SWITCH_E2E_DIR pointing at a throwaway userData
  * dir so tests never touch real data. The production bundle (out/) is used
  * (electron-vite build runs first via `pnpm e2e`).
  */
@@ -20,12 +20,12 @@ let projectDir: string
 let userDataDir: string
 
 test.beforeAll(async () => {
-  projectDir = mkdtempSync(join(tmpdir(), 'cas-e2e-proj-'))
+  projectDir = mkdtempSync(join(tmpdir(), 'as-e2e-proj-'))
   mkdirSync(projectDir, { recursive: true })
-  userDataDir = mkdtempSync(join(tmpdir(), 'cas-e2e-user-'))
+  userDataDir = mkdtempSync(join(tmpdir(), 'as-e2e-user-'))
   app = await electron.launch({
     args: ['.'],
-    env: { ...process.env, CAS_E2E_DIR: userDataDir, NODE_ENV: 'production' }
+    env: { ...process.env, AGENT_SWITCH_E2E_DIR: userDataDir, NODE_ENV: 'production' }
   })
   page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
@@ -46,7 +46,7 @@ async function createProjectViaUi(): Promise<void> {
 }
 
 test('launches with the relay home view', async () => {
-  await expect(page.getByText('Cross-Agent Sync')).toBeVisible()
+  await expect(page.getByText('Agent Switch')).toBeVisible()
   const sidebar = page.locator('aside')
   await expect(sidebar.getByRole('button', { name: '接力台' })).toBeVisible()
   await expect(sidebar.getByRole('button', { name: '项目笔记' })).toBeVisible()
@@ -72,10 +72,10 @@ test('launches with the relay home view', async () => {
   await page.getByRole('button', { name: '清空搜索' }).click()
 })
 
-test('creates a project and scaffolds .agent-sync', async () => {
+test('creates a project and scaffolds .agent-switch', async () => {
   await createProjectViaUi()
   const manifest = JSON.parse(
-    readFileSync(join(projectDir, '.agent-sync', 'manifest.json'), 'utf8')
+    readFileSync(join(projectDir, '.agent-switch', 'manifest.json'), 'utf8')
   )
   expect(manifest.schemaVersion).toBe(1)
   expect(manifest.projectName).toBe('E2E Demo')
@@ -88,7 +88,7 @@ test('edits and saves context through the UI', async () => {
   await editor.fill('# E2E Overview\n\nEdited by Playwright.')
   await page.getByRole('button', { name: '保存', exact: true }).click()
   await expect(page.getByText('已保存', { exact: true })).toBeVisible()
-  const onDisk = readFileSync(join(projectDir, '.agent-sync', 'context', 'overview.md'), 'utf8')
+  const onDisk = readFileSync(join(projectDir, '.agent-switch', 'context', 'overview.md'), 'utf8')
   expect(onDisk).toContain('Edited by Playwright.')
 })
 
@@ -105,7 +105,7 @@ test('persistence across restart', async () => {
   await app.close()
   app = await electron.launch({
     args: ['.'],
-    env: { ...process.env, CAS_E2E_DIR: userDataDir, NODE_ENV: 'production' }
+    env: { ...process.env, AGENT_SWITCH_E2E_DIR: userDataDir, NODE_ENV: 'production' }
   })
   page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')

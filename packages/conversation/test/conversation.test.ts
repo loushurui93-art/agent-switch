@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 import zlib from 'node:zlib'
-import { createDatabase, type Db } from '@cross-agent-sync/database'
+import { createDatabase, type Db } from '@agent-switch/database'
 import {
   createProject,
   createTask,
@@ -13,8 +13,8 @@ import {
   recordDecision,
   saveContext,
   getLatestHandoff
-} from '@cross-agent-sync/core'
-import { GLOBAL_PROJECT_ID } from '@cross-agent-sync/shared'
+} from '@agent-switch/core'
+import { GLOBAL_PROJECT_ID } from '@agent-switch/shared'
 import {
   assignConversationProject,
   buildResumeContextPack,
@@ -381,7 +381,7 @@ describe('import + dedup + search', () => {
   })
 
   it('builds a token-budgeted Resume Context Pack and creates handoff from conversation', () => {
-    saveContext(db, { projectId, type: 'overview', content: '# Demo\nCross-agent sync engine.' })
+    saveContext(db, { projectId, type: 'overview', content: '# Demo\nAgent Switch engine.' })
     saveContext(db, { projectId, type: 'rules', content: '# Rules\n保持简洁，禁止引入重依赖。' })
     saveContext(db, { projectId, type: 'architecture', content: '# Arch\n主进程与渲染进程通过 IPC 通信。' })
     recordDecision(db, { projectId, title: '默认温润纸白主题', summary: '长时间阅读更舒适' })
@@ -417,7 +417,7 @@ describe('import + dedup + search', () => {
     expect(globalPack.markdown).toContain('Found redirect URI mismatch.')
     expect(globalPack.markdown).not.toContain('[tool Bash]')
     expect(globalPack.markdown).toContain(
-      '如果需要了解更早的讨论细节或工具执行输出，请用 cross-agent-sync 的 search_conversations / get_conversation 查询原会话的完整历史。'
+      '如果需要了解更早的讨论细节或工具执行输出，请用 agent-switch 的 search_conversations / get_conversation 查询原会话的完整历史。'
     )
 
     // Project-attached pack includes overview, tasks, latest handoff & git info
@@ -429,7 +429,7 @@ describe('import + dedup + search', () => {
     expect(projPack.projectName).toBe('demo')
     expect(projPack.markdown).toContain('Finish Stage 2 UI')
     expect(projPack.markdown).toContain('Stage 1 shipped')
-    expect(projPack.markdown).toContain('Cross-agent sync engine.')
+    expect(projPack.markdown).toContain('Agent Switch engine.')
     expect(projPack.markdown).toContain('保持简洁，禁止引入重依赖。')
     expect(projPack.markdown).toContain('主进程与渲染进程通过 IPC 通信。')
     expect(projPack.markdown).toContain('默认温润纸白主题')

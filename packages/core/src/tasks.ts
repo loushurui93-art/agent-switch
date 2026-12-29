@@ -4,13 +4,13 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { SELECTS, type Db, type TaskRow } from '@cross-agent-sync/database'
+import { SELECTS, type Db, type TaskRow } from '@agent-switch/database'
 import {
   appError,
   nowIso,
   TASK_STATUSES,
   type TaskStatus
-} from '@cross-agent-sync/shared'
+} from '@agent-switch/shared'
 import { logAudit } from './audit'
 
 export type { TaskRow }

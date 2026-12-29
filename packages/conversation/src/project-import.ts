@@ -13,7 +13,7 @@
  * during first-time scans of large libraries.
  */
 
-import type { Db } from '@cross-agent-sync/database'
+import type { Db } from '@agent-switch/database'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import {

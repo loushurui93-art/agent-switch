@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { applyWrite } from '@cross-agent-sync/adapter-common'
+import { applyWrite } from '@agent-switch/adapter-common'
 import { createClaudeCodeAdapter, claudeMdContent } from '../src'
 
 let chome: string
@@ -18,9 +18,10 @@ const CFG = {
   agentId: 'claude-code',
   serverEntry: 'C:/srv/dist/start.js'
 }
-const GLOBAL_NAME = 'cross-agent-sync'
+const GLOBAL_NAME = 'agent-switch'
 const LEGACY_PID = '2363e5c4-a254-4888-ba88-1e7abe25b3cb'
 const LEGACY_ENTRY = 'cross-agent-sync-2363e5c4'
+const LEGACY_GLOBAL_ENTRY = 'cross-agent-sync'
 
 describe('claude-code adapter', () => {
   it('detects installation by the .claude home', () => {
@@ -36,24 +37,26 @@ describe('claude-code adapter', () => {
       JSON.stringify({
         mcpServers: {
           other: { command: 'x' },
-          [LEGACY_ENTRY]: { command: 'old' }
+          [LEGACY_ENTRY]: { command: 'old' },
+          [LEGACY_GLOBAL_ENTRY]: { command: 'old-global' }
         }
       }),
       'utf8'
     )
     const a = createClaudeCodeAdapter({ home: chome })
-    expect(a.mcpConfigStatus(root).detail).toContain('1 条旧版全局每项目配置')
+    expect(a.mcpConfigStatus(root).detail).toContain('2 条旧版全局配置')
 
     applyWrite(a.planMcpConfig(root, CFG))
 
     const saved = JSON.parse(readFileSync(cfgPath, 'utf8'))
     expect(saved.mcpServers.other).toEqual({ command: 'x' })
     expect(saved.mcpServers[LEGACY_ENTRY]).toBeUndefined()
+    expect(saved.mcpServers[LEGACY_GLOBAL_ENTRY]).toBeUndefined()
     const entry = saved.mcpServers[GLOBAL_NAME]
     expect(entry.command).toBeTruthy()
     expect(entry.args[0]).toBe(CFG.serverEntry)
-    expect(entry.env.CAS_DB_PATH).toBe(CFG.dbPath)
-    expect(entry.env.CAS_PROJECT_ID).toBeUndefined()
+    expect(entry.env.AGENT_SWITCH_DB_PATH).toBe(CFG.dbPath)
+    expect(entry.env.AGENT_SWITCH_PROJECT_ID).toBeUndefined()
     expect(a.mcpConfigStatus(root).configured).toBe(true)
   })
 
@@ -91,6 +94,6 @@ describe('claude-code adapter', () => {
     const f = a.rulesFile(root)
     expect(f.path).toBe(join(root, 'CLAUDE.md'))
     expect(f.content).toContain('@AGENTS.md')
-    expect(claudeMdContent('demo')).toContain('managed by cross-agent-sync')
+    expect(claudeMdContent('demo')).toContain('managed by agent-switch')
   })
 })

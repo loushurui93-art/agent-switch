@@ -1,18 +1,18 @@
-# MCP_API — Cross-Agent Sync
+# MCP_API — Agent Switch
 
 STDIO 传输（单机开发即可，无端口暴露）。工具只调用 Core / Conversation 服务，受项目注册白名单与路径安全约束。
 
 ## 运行模式（Stage 1 全局中枢）
 
-- **全局多项目模式（默认，`CAS_PROJECT_ID` 未设置）**：每个 Agent 只需全局配置一次 `cross-agent-sync`，工具通过 `project_id` 或 `project_path`（工作目录/子目录路径）动态路由到已管理项目；当仅有一个项目时可省略。同时支持跨项目检索与读取最近对话。
-- **单项目绑定模式（兼容旧配置，设置 `CAS_PROJECT_ID`）**：实例严格锁定到单个授权项目，跨项目请求返回 `PERMISSION_DENIED`。
+- **全局多项目模式（默认，`AGENT_SWITCH_PROJECT_ID` 未设置）**：每个 Agent 只需全局配置一次 `agent-switch`，工具通过 `project_id` 或 `project_path`（工作目录/子目录路径）动态路由到已管理项目；当仅有一个项目时可省略。同时支持跨项目检索与读取最近对话。
+- **单项目绑定模式（兼容旧配置，设置 `AGENT_SWITCH_PROJECT_ID`）**：实例严格锁定到单个授权项目，跨项目请求返回 `PERMISSION_DENIED`。
 
 ## 工具清单（14 个）
 
 | 工具 | 读/写 | 说明 |
 |---|---|---|
 | `list_projects` | 读 | 列出已管理项目（全局模式列全部，绑定模式列当前项目） |
-| `get_project_context` | 读 | 按 `sections` 读取 `.agent-sync/context/*.md` |
+| `get_project_context` | 读 | 按 `sections` 读取 `.agent-switch/context/*.md` |
 | `update_project_context` | 写 | 带乐观锁（`expected_version`）与外部修改保护更新上下文文档 |
 | `search_context` | 读 | 关键词搜索项目上下文文档 |
 | `get_current_tasks` | 读 | 任务列表（可按状态过滤） |

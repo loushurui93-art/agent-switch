@@ -24,13 +24,13 @@ export type AgentKind = (typeof AGENT_KINDS)[number]
 export const GLOBAL_PROJECT_ID = '__global__'
 
 /** Single global MCP server name used across all agents (Stage 1). */
-export const GLOBAL_SERVER_NAME = 'cross-agent-sync'
+export const GLOBAL_SERVER_NAME = 'agent-switch'
 
 /** Task statuses (guide §7.2 `tasks`). */
 export const TASK_STATUSES = ['todo', 'in_progress', 'blocked', 'done', 'cancelled'] as const
 export type TaskStatus = (typeof TASK_STATUSES)[number]
 
-/** Context document types (guide §8 `.agent-sync/context/`). */
+/** Context document types (guide §8 `.agent-switch/context/`). */
 export const CONTEXT_TYPES = [
   'overview',
   'architecture',

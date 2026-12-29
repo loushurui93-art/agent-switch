@@ -9,8 +9,8 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { app } from 'electron'
-import { AGENT_KINDS, type AgentKind } from '@cross-agent-sync/shared'
-import * as core from '@cross-agent-sync/core'
+import { AGENT_KINDS, type AgentKind } from '@agent-switch/shared'
+import * as core from '@agent-switch/core'
 import { db } from './services'
 import { adapters, mcpConfigFor } from './agents'
 import { listBackups } from './data'
@@ -28,8 +28,8 @@ function spawnMcpCheck(agentId: AgentKind): Promise<{ tools: number | null; erro
     env: {
       ...(process.env as Record<string, string>),
       ...(cfg.extraEnv ?? {}),
-      CAS_DB_PATH: cfg.dbPath,
-      CAS_AGENT_ID: cfg.agentId
+      AGENT_SWITCH_DB_PATH: cfg.dbPath,
+      AGENT_SWITCH_AGENT_ID: cfg.agentId
     },
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true
@@ -90,7 +90,7 @@ function spawnMcpCheck(agentId: AgentKind): Promise<{ tools: number | null; erro
         params: {
           protocolVersion: '2024-11-05',
           capabilities: {},
-          clientInfo: { name: 'cross-agent-sync-doctor', version: '0.1.0' }
+          clientInfo: { name: 'agent-switch-doctor', version: '1.0.0' }
         }
       }) + '\n'
     )
@@ -102,7 +102,7 @@ export async function runDoctor(): Promise<Finding[]> {
   const projects = core.listProjects(db())
 
   // app / data -----------------------------------------------------------
-  const dbFile = join(app.getPath('userData'), 'cross-agent-sync.db')
+  const dbFile = join(app.getPath('userData'), 'agent-switch.db')
   findings.push({
     group: '应用',
     name: `v${app.getVersion()} · 数据目录`,

@@ -1,6 +1,6 @@
 /**
  * Context Manager (guide §7.2, §8, §16.4). The Markdown file inside
- * `.agent-sync/` is the single source of truth; SQLite keeps the index
+ * `.agent-switch/` (or legacy `.agent-sync/`) is the single source of truth; SQLite keeps the index
  * (path, version, content hash). Saves are atomic (tmp + rename) and
  * detect external edits: a save over an externally-changed file is a
  * conflict, never a silent overwrite.
@@ -8,12 +8,11 @@
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { SELECTS, type ContextIndexRow, type Db } from '@cross-agent-sync/database'
-import { appError, nowIso, type ContextType } from '@cross-agent-sync/shared'
+import { SELECTS, type ContextIndexRow, type Db } from '@agent-switch/database'
+import { appError, nowIso, type ContextType } from '@agent-switch/shared'
 import { hashText } from './hash'
 import { logAudit, type ActorType } from './audit'
-import { projectRoot } from './projects'
-import { APP_DIR_NAME } from './templates'
+import { projectRoot, resolveProjectAppDir } from './projects'
 
 export interface ContextDoc {
   projectId: string
@@ -49,7 +48,7 @@ function contextRow(db: Db, projectId: string, type: string): ContextIndexRow {
 }
 
 function contextPath(root: string, row: ContextIndexRow): string {
-  return join(root, APP_DIR_NAME, row.relativePath)
+  return join(resolveProjectAppDir(root), row.relativePath)
 }
 
 export function readContext(db: Db, projectId: string, type: ContextType): ContextDoc {
@@ -96,7 +95,7 @@ export function saveContext(db: Db, input: SaveContextInput): ContextDoc {
       // clobber it (guide §16.4).
       throw appError(
         'VERSION_CONFLICT',
-        `${row.relativePath} was modified outside Cross-Agent Sync; reload it before saving`
+        `${row.relativePath} was modified outside Agent Switch; reload it before saving`
       )
     }
   }

@@ -1,5 +1,5 @@
-appId: org.crossagentsync.desktop
-productName: Cross-Agent Sync
+appId: org.agentswitch.desktop
+productName: Agent Switch
 directories:
   buildResources: build
 files:
@@ -17,9 +17,9 @@ extraResources:
   - from: ../../packages/mcp-server/dist
     to: mcp-server
 win:
-  executableName: cross-agent-sync
+  executableName: agent-switch
 nsis:
-  artifactName: cross-agent-sync-${version}-setup.${ext}
+  artifactName: agent-switch-${version}-setup.${ext}
   shortcutName: ${productName}
   uninstallDisplayName: ${productName}
   createDesktopShortcut: always
@@ -48,5 +48,5 @@ npmRebuild: false
 publish:
   provider: github
   owner: loushurui93-art
-  repo: cross-agent-sync
+  repo: agent-switch
   releaseType: release

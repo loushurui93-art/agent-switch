@@ -1,4 +1,4 @@
-# DATABASE — Cross-Agent Sync
+# DATABASE — Agent Switch
 
 SQLite（Node 24 / Electron 44 内置 `node:sqlite`，零原生模块），库文件在 Electron `userData` 目录；所有 schema 变更走 `packages/database/migrations/` SQL 迁移。
 
@@ -7,7 +7,7 @@ SQLite（Node 24 / Electron 44 内置 `node:sqlite`，零原生模块），库�
 | 数据 | 主存储 | 说明 |
 |---|---|---|
 | 项目/Agent/任务/事件元数据 | SQLite | 结构化状态 |
-| 上下文正文 | Markdown（`.agent-sync/`） | 人可读、可 Git |
+| 上下文正文 | Markdown（`.agent-switch/`） | 人可读、可 Git |
 | 上下文索引 | SQLite | 路径/哈希/版本 |
 | 聊天消息 | SQLite | 结构化 + FTS5 |
 | 文件版本 | Git | 不复制 Git 职责 |

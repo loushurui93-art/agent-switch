@@ -5,7 +5,7 @@
  */
 
 import { resolve, sep, dirname, join } from 'node:path'
-import { appError } from '@cross-agent-sync/shared'
+import { appError } from '@agent-switch/shared'
 
 /** Resolve `rel` inside `root` or throw PATH_OUTSIDE_PROJECT. */
 export function resolveWithin(root: string, rel: string): string {

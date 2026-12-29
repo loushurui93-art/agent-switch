@@ -10,7 +10,7 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { app, webContents } from 'electron'
-import type { Db } from '@cross-agent-sync/database'
+import type { Db } from '@agent-switch/database'
 import {
   assignConversationProject,
   buildResumeContextPack,
@@ -23,9 +23,9 @@ import {
   searchMessages,
   syncAllConversationsAsync,
   type GitSummaryInput
-} from '@cross-agent-sync/conversation'
-import * as core from '@cross-agent-sync/core'
-import { GLOBAL_PROJECT_ID, appError } from '@cross-agent-sync/shared'
+} from '@agent-switch/conversation'
+import * as core from '@agent-switch/core'
+import { GLOBAL_PROJECT_ID, appError } from '@agent-switch/shared'
 import * as filesMod from './files'
 
 function scanCachePath(): string {
@@ -148,8 +148,8 @@ export function messagesOf(db: Db, conversationId: string): unknown {
 }
 
 export function workspaceNames(): Record<string, string> {
-  if (process.env.CAS_E2E_DIR) return {}
-  const zcodeHome = process.env.CAS_ZCODE_HOME || join(homedir(), '.zcode')
+  if (process.env.AGENT_SWITCH_E2E_DIR) return {}
+  const zcodeHome = process.env.AGENT_SWITCH_ZCODE_HOME || join(homedir(), '.zcode')
   return readZcodeProjectNames(zcodeHome)
 }
 

@@ -1,10 +1,10 @@
 /**
- * Scaffold templates for `.agent-sync/` (guide §8). Bodies follow the
+ * Scaffold templates for `.agent-switch/` (guide §8). Bodies follow the
  * guide's suggested outlines so every project starts from the same shape.
  */
 
-import type { ContextType } from '@cross-agent-sync/shared'
-import { APP_DIR_NAME } from '@cross-agent-sync/shared'
+import type { ContextType } from '@agent-switch/shared'
+import { APP_DIR_NAME, LEGACY_APP_DIR_NAME } from '@agent-switch/shared'
 
 export interface ContextTemplate {
   type: ContextType
@@ -220,4 +220,4 @@ export function initialTasksJson(): string {
   return JSON.stringify({ schemaVersion: 1, tasks: [] }, null, 2)
 }
 
-export { APP_DIR_NAME }
+export { APP_DIR_NAME, LEGACY_APP_DIR_NAME }

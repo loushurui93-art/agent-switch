@@ -1,27 +1,44 @@
 /**
  * Project lifecycle (guide §7.2, §14.3). Creating/importing a project
- * scaffolds `.agent-sync/` inside the user's directory and indexes the
- * context docs. Removing a project only un-manages it — the user's source
- * tree is never touched.
+ * scaffolds `.agent-switch/` inside the user's directory (and seamlessly adopts
+ * legacy `.agent-sync/` folders) and indexes the context docs. Removing a
+ * project only un-manages it — the user's source tree is never touched.
  */
 
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { SELECTS, type Db, type ProjectRow } from '@cross-agent-sync/database'
-import { appError, nowIso } from '@cross-agent-sync/shared'
+import { SELECTS, type Db, type ProjectRow } from '@agent-switch/database'
+import { appError, nowIso } from '@agent-switch/shared'
 import { hashText } from './hash'
 import { logAudit } from './audit'
 import {
   APP_DIR_NAME,
   DECISIONS_DIR,
   HANDOFFS_DIR,
+  LEGACY_APP_DIR_NAME,
   TASKS_FILE,
   initialTasksJson,
   manifestJson,
   templatesFor,
   type TemplateId
 } from './templates'
+
+/**
+ * Pick the project's hidden workspace folder: prefers `.agent-switch/`, falls
+ * back to legacy `.agent-sync/` when present on disk, otherwise defaults to
+ * `.agent-switch/` for new projects.
+ */
+export function resolveProjectAppDirName(rootPath: string): string {
+  if (existsSync(join(rootPath, APP_DIR_NAME))) return APP_DIR_NAME
+  if (existsSync(join(rootPath, LEGACY_APP_DIR_NAME))) return LEGACY_APP_DIR_NAME
+  return APP_DIR_NAME
+}
+
+/** Absolute path to the project's `.agent-switch/` (or legacy `.agent-sync/`) dir. */
+export function resolveProjectAppDir(rootPath: string): string {
+  return join(rootPath, resolveProjectAppDirName(rootPath))
+}
 
 export type { ProjectRow }
 export interface CreateProjectInput {
@@ -42,11 +59,11 @@ export function createProject(db: Db, input: CreateProjectInput): ProjectRow {
 
   const id = randomUUID()
   const now = nowIso()
-  const appDir = join(rootPath, APP_DIR_NAME)
+  const appDir = resolveProjectAppDir(rootPath)
   const templates = templatesFor(input.template ?? 'default')
 
-  // Scaffold only what's missing — re-importing an existing .agent-sync
-  // adopts its files instead of overwriting (guide §3.4).
+  // Scaffold only what's missing — re-importing an existing .agent-switch
+  // (or legacy .agent-sync) adopts its files instead of overwriting (guide §3.4).
   const created = scaffoldAgentSync(appDir, templates, {
     projectId: id,
     projectName: name,
@@ -127,8 +144,8 @@ export function normalizePathForMatch(p: string): string {
 /**
  * Resolve a working directory (or sub-directory) to a managed project.
  * Prefers the longest matching project root; falls back to walking up
- * looking for `.agent-sync/manifest.json`, and verifies that any manifest
- * projectId actually exists in `projects` (never exposes unregistered dirs).
+ * looking for `.agent-switch/manifest.json` (or legacy `.agent-sync/manifest.json`),
+ * and verifies that any manifest projectId actually exists in `projects`.
  */
 export function resolveProjectByPath(db: Db, targetPath: string): ProjectRow | null {
   const trimmed = targetPath.trim()
@@ -153,16 +170,18 @@ export function resolveProjectByPath(db: Db, targetPath: string): ProjectRow | n
 
   let dir = resolved
   for (let i = 0; i < 6; i++) {
-    const manifestPath = join(dir, APP_DIR_NAME, 'manifest.json')
-    if (existsSync(manifestPath)) {
-      try {
-        const parsed = JSON.parse(readFileSync(manifestPath, 'utf8')) as { projectId?: unknown }
-        if (typeof parsed.projectId === 'string' && parsed.projectId) {
-          const row = db.get<ProjectRow>(`${SELECTS.project} WHERE id = ?`, [parsed.projectId])
-          if (row) return row
+    for (const dirName of [APP_DIR_NAME, LEGACY_APP_DIR_NAME]) {
+      const manifestPath = join(dir, dirName, 'manifest.json')
+      if (existsSync(manifestPath)) {
+        try {
+          const parsed = JSON.parse(readFileSync(manifestPath, 'utf8')) as { projectId?: unknown }
+          if (typeof parsed.projectId === 'string' && parsed.projectId) {
+            const row = db.get<ProjectRow>(`${SELECTS.project} WHERE id = ?`, [parsed.projectId])
+            if (row) return row
+          }
+        } catch {
+          /* ignore malformed manifest */
         }
-      } catch {
-        /* ignore malformed manifest */
       }
     }
     const parent = dirname(dir)

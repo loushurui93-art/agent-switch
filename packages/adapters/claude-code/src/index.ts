@@ -3,7 +3,7 @@
  *
  * Verified facts (Claude Code on this machine):
  * - Global user-level MCP config lives in `~/.claude.json` under `mcpServers`
- *   (`{command, args, env}`). Writing one global `cross-agent-sync` entry
+ *   (`{command, args, env}`). Writing one global `agent-switch` entry
  *   works across all projects without duplicating per-project `.mcp.json`.
  * - Rules: `CLAUDE.md` at the project root supports `@path` imports, so we
  *   generate a thin CLAUDE.md importing the shared AGENTS.md (single source
@@ -16,8 +16,9 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import {
   GLOBAL_SERVER_NAME,
-  LEGACY_PROJECT_SERVER_RE,
   applyWrite,
+  isLegacyServerKey,
+  legacyServerNameFor,
   planWrite,
   serverNameFor,
   type AgentAdapter,
@@ -25,7 +26,7 @@ import {
   type McpConfigStatus,
   type McpServerConfig,
   type WritePlan
-} from '@cross-agent-sync/adapter-common'
+} from '@agent-switch/adapter-common'
 
 export { serverNameFor }
 
@@ -51,9 +52,9 @@ function claudeMdContent(projectName: string): string {
   return [
     `# ${projectName} — shared agent rules`,
     '',
-    '<!-- managed by cross-agent-sync -->',
+    '<!-- managed by agent-switch -->',
     '',
-    'This project keeps its shared context in Cross-Agent Sync.',
+    'This project keeps its shared context in Agent Switch.',
     'The canonical rules live in AGENTS.md and are imported below — edit them there.',
     '',
     '@AGENTS.md',
@@ -87,20 +88,25 @@ export function createClaudeCodeAdapter(paths: ClaudePaths = {}): AgentAdapter {
       const servers = parsed?.mcpServers as Record<string, unknown> | undefined
       const entry = servers?.[GLOBAL_SERVER_NAME] as Record<string, unknown> | undefined
       const env = entry?.env as Record<string, unknown> | undefined
-      const isGlobal = Boolean(entry) && !env?.CAS_PROJECT_ID
+      const isGlobal =
+        Boolean(entry) && !env?.AGENT_SWITCH_PROJECT_ID && !env?.CAS_PROJECT_ID
 
-      const legacyUser = Object.keys(servers ?? {}).filter((k) => LEGACY_PROJECT_SERVER_RE.test(k))
+      const legacyUser = Object.keys(servers ?? {}).filter((k) => isLegacyServerKey(k))
       let legacyProject = false
       if (projectRoot && projectId) {
         const projMcp = join(projectRoot, LEGACY_PROJECT_MCP_FILE)
         const projParsed = existsSync(projMcp) ? safeParseJson(readFileSync(projMcp, 'utf8')) : null
         const projServers = projParsed?.mcpServers as Record<string, unknown> | undefined
-        legacyProject = Boolean(projServers && serverNameFor(projectId) in projServers)
+        legacyProject = Boolean(
+          projServers &&
+            (serverNameFor(projectId) in projServers ||
+              legacyServerNameFor(projectId) in projServers)
+        )
       }
 
       const hints: string[] = []
       if (legacyUser.length > 0) {
-        hints.push(`检测到 ${legacyUser.length} 条旧版全局每项目配置，重新配置将自动合并清理`)
+        hints.push(`检测到 ${legacyUser.length} 条旧版全局配置，重新配置将自动合并清理`)
       }
       if (legacyProject) {
         hints.push('项目内仍存在旧版 .mcp.json 条目，可手动清理或移除项目时自动删除')
@@ -123,15 +129,15 @@ export function createClaudeCodeAdapter(paths: ClaudePaths = {}): AgentAdapter {
       const root = parsed ?? {}
       const servers = { ...((root.mcpServers as Record<string, unknown> | undefined) ?? {}) }
       for (const k of Object.keys(servers)) {
-        if (LEGACY_PROJECT_SERVER_RE.test(k)) delete servers[k]
+        if (isLegacyServerKey(k)) delete servers[k]
       }
 
       const env: Record<string, string> = {
         ...(cfg.extraEnv ?? {}),
-        CAS_DB_PATH: cfg.dbPath,
-        CAS_AGENT_ID: cfg.agentId
+        AGENT_SWITCH_DB_PATH: cfg.dbPath,
+        AGENT_SWITCH_AGENT_ID: cfg.agentId
       }
-      if (cfg.projectId) env.CAS_PROJECT_ID = cfg.projectId
+      if (cfg.projectId) env.AGENT_SWITCH_PROJECT_ID = cfg.projectId
 
       servers[GLOBAL_SERVER_NAME] = {
         command: cfg.nodePath ?? process.execPath,
@@ -148,39 +154,54 @@ export function createClaudeCodeAdapter(paths: ClaudePaths = {}): AgentAdapter {
 
     removeMcpConfig(projectRoot?: string, projectId?: string): void {
       if (projectId) {
+        const legacyNames = [serverNameFor(projectId), legacyServerNameFor(projectId)]
         if (projectRoot) {
           const projMcp = join(projectRoot, LEGACY_PROJECT_MCP_FILE)
           if (existsSync(projMcp)) {
             const parsed = safeParseJson(readFileSync(projMcp, 'utf8'))
             const servers = parsed?.mcpServers as Record<string, unknown> | undefined
-            const name = serverNameFor(projectId)
-            if (parsed && servers && name in servers) {
+            if (parsed && servers) {
               const nextServers = { ...servers }
-              delete nextServers[name]
-              applyWrite(
-                planWrite({
-                  path: projMcp,
-                  content: `${JSON.stringify({ ...parsed, mcpServers: nextServers }, null, 2)}\n`,
-                  description: 'remove legacy cross-agent-sync entry from .mcp.json'
-                })
-              )
+              let removed = false
+              for (const name of legacyNames) {
+                if (name in nextServers) {
+                  delete nextServers[name]
+                  removed = true
+                }
+              }
+              if (removed) {
+                applyWrite(
+                  planWrite({
+                    path: projMcp,
+                    content: `${JSON.stringify({ ...parsed, mcpServers: nextServers }, null, 2)}\n`,
+                    description: 'remove legacy agent-switch entry from .mcp.json'
+                  })
+                )
+              }
             }
           }
         }
         if (existsSync(userConfig)) {
           const parsed = safeParseJson(readFileSync(userConfig, 'utf8'))
           const servers = parsed?.mcpServers as Record<string, unknown> | undefined
-          const name = serverNameFor(projectId)
-          if (parsed && servers && name in servers) {
+          if (parsed && servers) {
             const nextServers = { ...servers }
-            delete nextServers[name]
-            applyWrite(
-              planWrite({
-                path: userConfig,
-                content: `${JSON.stringify({ ...parsed, mcpServers: nextServers }, null, 2)}\n`,
-                description: 'remove legacy cross-agent-sync entry'
-              })
-            )
+            let removed = false
+            for (const name of legacyNames) {
+              if (name in nextServers) {
+                delete nextServers[name]
+                removed = true
+              }
+            }
+            if (removed) {
+              applyWrite(
+                planWrite({
+                  path: userConfig,
+                  content: `${JSON.stringify({ ...parsed, mcpServers: nextServers }, null, 2)}\n`,
+                  description: 'remove legacy agent-switch entry'
+                })
+              )
+            }
           }
         }
         return
@@ -197,7 +218,7 @@ export function createClaudeCodeAdapter(paths: ClaudePaths = {}): AgentAdapter {
         changed = true
       }
       for (const k of Object.keys(nextServers)) {
-        if (LEGACY_PROJECT_SERVER_RE.test(k)) {
+        if (isLegacyServerKey(k)) {
           delete nextServers[k]
           changed = true
         }
@@ -207,7 +228,7 @@ export function createClaudeCodeAdapter(paths: ClaudePaths = {}): AgentAdapter {
         planWrite({
           path: userConfig,
           content: `${JSON.stringify({ ...parsed, mcpServers: nextServers }, null, 2)}\n`,
-          description: 'remove cross-agent-sync entries'
+          description: 'remove agent-switch entries'
         })
       )
     }

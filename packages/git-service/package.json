@@ -1,6 +1,6 @@
 {
-  "name": "@cross-agent-sync/git-service",
-  "version": "0.5.4",
+  "name": "@agent-switch/git-service",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "exports": {

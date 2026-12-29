@@ -1,4 +1,4 @@
-# SECURITY — Cross-Agent Sync
+# SECURITY — Agent Switch
 
 本项目接触源码、聊天记录与 Agent 配置，安全是设计约束而非补丁（指导 §15）。
 

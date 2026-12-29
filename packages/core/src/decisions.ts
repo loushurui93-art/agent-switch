@@ -1,16 +1,15 @@
 /**
  * Technical decisions (guide §7.2, §8): SQLite row + Markdown file under
- * `.agent-sync/context/decisions/`.
+ * `.agent-switch/context/decisions/` (or legacy `.agent-sync/`).
  */
 
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { Db } from '@cross-agent-sync/database'
-import { nowIso } from '@cross-agent-sync/shared'
+import type { Db } from '@agent-switch/database'
+import { nowIso } from '@agent-switch/shared'
 import { logAudit, type ActorType } from './audit'
-import { projectRoot } from './projects'
-import { APP_DIR_NAME } from './templates'
+import { projectRoot, resolveProjectAppDirName } from './projects'
 
 export interface DecisionRow {
   id: string
@@ -52,7 +51,7 @@ export function recordDecision(db: Db, input: RecordDecisionInput): DecisionRow 
   const id = randomUUID()
   const now = nowIso()
   const rel = join(
-    APP_DIR_NAME,
+    resolveProjectAppDirName(root),
     'context',
     'decisions',
     `${now.slice(0, 10)}-${slugify(title)}.md`

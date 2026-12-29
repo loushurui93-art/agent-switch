@@ -3,9 +3,9 @@
  *
  * Verified facts (desktop 3.18.x, zcode-guide/diagnosing-mcp + real-machine
  * testing 2026-11-16):
- * - Writes a SINGLE global `cross-agent-sync` entry into user-level
+ * - Writes a SINGLE global `agent-switch` entry into user-level
  *   `~/.zcode/cli/config.json` (`mcp.servers`), auto-cleaning any legacy
- *   per-project `cross-agent-sync-<pid8>` entries.
+ *   `cross-agent-sync` or per-project `*-<pid8>` entries.
  * - Strict schema: unknown keys drop the whole server entry; stdio takes
  *   `command` (string) + `args[]` + `env`; no `${...}` expansion →
  *   absolute paths only.
@@ -17,9 +17,10 @@ import { join } from 'node:path'
 import {
   AGENTS_MD_MARKER,
   GLOBAL_SERVER_NAME,
-  LEGACY_PROJECT_SERVER_RE,
   agentsMdContent,
   applyWrite,
+  isLegacyServerKey,
+  legacyServerNameFor,
   planWrite,
   serverNameFor,
   type AgentAdapter,
@@ -27,7 +28,7 @@ import {
   type McpConfigStatus,
   type McpServerConfig,
   type WritePlan
-} from '@cross-agent-sync/adapter-common'
+} from '@agent-switch/adapter-common'
 
 export { serverNameFor }
 
@@ -81,11 +82,12 @@ export function createZcodeAdapter(paths: ZcodePaths = {}): AgentAdapter {
       const servers = readServers(p)
       const entry = servers?.[GLOBAL_SERVER_NAME] as Record<string, unknown> | undefined
       const env = entry?.env as Record<string, unknown> | undefined
-      const isGlobal = Boolean(entry) && !env?.CAS_PROJECT_ID
-      const legacyKeys = Object.keys(servers ?? {}).filter((k) => LEGACY_PROJECT_SERVER_RE.test(k))
+      const isGlobal =
+        Boolean(entry) && !env?.AGENT_SWITCH_PROJECT_ID && !env?.CAS_PROJECT_ID
+      const legacyKeys = Object.keys(servers ?? {}).filter((k) => isLegacyServerKey(k))
       const detail =
         legacyKeys.length > 0
-          ? `检测到 ${legacyKeys.length} 条旧版每项目配置，重新配置将自动合并清理`
+          ? `检测到 ${legacyKeys.length} 条旧版配置，重新配置将自动合并清理`
           : undefined
       return {
         configured: isGlobal,
@@ -110,14 +112,14 @@ export function createZcodeAdapter(paths: ZcodePaths = {}): AgentAdapter {
       const mcp = (root.mcp as Record<string, unknown> | undefined) ?? {}
       const servers = { ...((mcp.servers as Record<string, unknown> | undefined) ?? {}) }
       for (const k of Object.keys(servers)) {
-        if (LEGACY_PROJECT_SERVER_RE.test(k)) delete servers[k]
+        if (isLegacyServerKey(k)) delete servers[k]
       }
       const env: Record<string, string> = {
         ...(cfg.extraEnv ?? {}),
-        CAS_DB_PATH: cfg.dbPath,
-        CAS_AGENT_ID: cfg.agentId
+        AGENT_SWITCH_DB_PATH: cfg.dbPath,
+        AGENT_SWITCH_AGENT_ID: cfg.agentId
       }
-      if (cfg.projectId) env.CAS_PROJECT_ID = cfg.projectId
+      if (cfg.projectId) env.AGENT_SWITCH_PROJECT_ID = cfg.projectId
 
       servers[GLOBAL_SERVER_NAME] = {
         type: 'stdio',
@@ -146,11 +148,12 @@ export function createZcodeAdapter(paths: ZcodePaths = {}): AgentAdapter {
       const nextServers = { ...servers }
       let changed = false
       if (projectId) {
-        // Only remove legacy per-project entry; keep the shared global server intact.
-        const legacyName = serverNameFor(projectId)
-        if (legacyName in nextServers) {
-          delete nextServers[legacyName]
-          changed = true
+        // Only remove legacy per-project entries; keep the shared global server intact.
+        for (const legacyName of [serverNameFor(projectId), legacyServerNameFor(projectId)]) {
+          if (legacyName in nextServers) {
+            delete nextServers[legacyName]
+            changed = true
+          }
         }
       } else {
         if (GLOBAL_SERVER_NAME in nextServers) {
@@ -158,7 +161,7 @@ export function createZcodeAdapter(paths: ZcodePaths = {}): AgentAdapter {
           changed = true
         }
         for (const k of Object.keys(nextServers)) {
-          if (LEGACY_PROJECT_SERVER_RE.test(k)) {
+          if (isLegacyServerKey(k)) {
             delete nextServers[k]
             changed = true
           }
@@ -169,7 +172,7 @@ export function createZcodeAdapter(paths: ZcodePaths = {}): AgentAdapter {
       const plan = planWrite({
         path: abs,
         content: `${JSON.stringify({ ...parsed, mcp: { ...mcp, servers: nextServers } }, null, 2)}\n`,
-        description: 'remove cross-agent-sync entries'
+        description: 'remove agent-switch entries'
       })
       applyWrite(plan)
     }

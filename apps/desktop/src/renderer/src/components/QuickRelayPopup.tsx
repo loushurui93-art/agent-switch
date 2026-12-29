@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ArrowRight, Check, ExternalLink, Sparkles, X } from 'lucide-react'
-import type { ProjectRow } from '@cross-agent-sync/core'
+import type { ProjectRow } from '@agent-switch/core'
 import { api } from '../lib/api'
 import { AGENT_ORDER, agentVisual, friendlyError } from '../lib/labels'
 import { applyTheme, getStoredTheme } from '../lib/theme'
@@ -24,7 +24,8 @@ export default function QuickRelayPopup(): React.ReactElement {
         try {
           const list = await api.projects.list()
           setProjects(list)
-          const stored = localStorage.getItem('cas.activeProject')
+          const stored =
+            localStorage.getItem('as.activeProject') ?? localStorage.getItem('cas.activeProject')
           if (stored && list.some((p) => p.id === stored)) {
             setSelectedId(stored)
           } else if (list.length > 0) {

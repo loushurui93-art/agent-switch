@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createDatabase, type Db } from '@cross-agent-sync/database'
+import { createDatabase, type Db } from '@agent-switch/database'
 import {
   createProject,
   removeProject,
@@ -31,7 +31,7 @@ beforeEach(() => {
 })
 
 describe('projects', () => {
-  it('scaffolds .agent-sync and indexes the four context docs', () => {
+  it('scaffolds .agent-switch and indexes the four context docs', () => {
     const id = createProject(db, { name: 'demo', rootPath: root }).id
     const manifest = JSON.parse(
       readFileSync(join(root, APP_DIR_NAME, 'manifest.json'), 'utf8')
@@ -84,6 +84,24 @@ describe('projects', () => {
     // Longest matching project wins for nested repos
     expect(resolveProjectByPath(db, join(nested, 'index.ts'))?.id).toBe(pNested.id)
     expect(resolveProjectByPath(db, join(tmpdir(), 'unregistered-xyz-123'))).toBeNull()
+  })
+
+  it('adopts legacy .agent-sync projects seamlessly on disk', () => {
+    const legacyRoot = mkdtempSync(join(tmpdir(), 'as-legacy-'))
+    const legacyCtx = join(legacyRoot, '.agent-sync', 'context')
+    mkdirSync(legacyCtx, { recursive: true })
+    writeFileSync(join(legacyCtx, 'overview.md'), '# Legacy Project\n', 'utf8')
+    const p = createProject(db, { name: 'legacy', rootPath: legacyRoot })
+    expect(readContext(db, p.id, 'overview').content).toBe('# Legacy Project\n')
+    expect(existsSync(join(legacyRoot, '.agent-sync', 'manifest.json'))).toBe(true)
+    expect(existsSync(join(legacyRoot, '.agent-switch'))).toBe(false)
+    // Saving updates the adopted legacy file directly
+    saveContext(db, { projectId: p.id, type: 'overview', content: '# Updated Legacy\n' })
+    expect(readFileSync(join(legacyCtx, 'overview.md'), 'utf8')).toBe('# Updated Legacy\n')
+    // resolveProjectByPath discovers legacy manifest.json
+    const nested = join(legacyRoot, 'src')
+    mkdirSync(nested, { recursive: true })
+    expect(resolveProjectByPath(db, nested)?.id).toBe(p.id)
   })
 })
 

@@ -21,7 +21,8 @@ describe('ignore rules', () => {
     }
   })
 
-  it('ignores our own managed dirs', () => {
+  it('ignores our own managed dirs (including legacy .agent-sync)', () => {
+    expect(isIgnored('.agent-switch/context/overview.md')).toBe(true)
     expect(isIgnored('.agent-sync/context/overview.md')).toBe(true)
     expect(isIgnored('.zcode/config.json')).toBe(true)
   })

@@ -11,7 +11,7 @@ import {
   Sparkles,
   Sun
 } from 'lucide-react'
-import type { ProjectRow } from '@cross-agent-sync/core'
+import type { ProjectRow } from '@agent-switch/core'
 import { api } from './lib/api'
 import { AGENT_ORDER, agentVisual, friendlyError } from './lib/labels'
 import { applyTheme, getStoredTheme, resolveTheme, type ThemeMode } from './lib/theme'
@@ -24,7 +24,25 @@ import QuickRelayPopup from './components/QuickRelayPopup'
 
 type Page = 'relay' | 'notebook' | 'tools' | 'settings'
 
-const ACTIVE_PROJECT_KEY = 'cas.activeProject'
+const ACTIVE_PROJECT_KEY = 'as.activeProject'
+const LEGACY_ACTIVE_PROJECT_KEY = 'cas.activeProject'
+const ONBOARDING_DONE_KEY = 'as.onboardingDone'
+const LEGACY_ONBOARDING_DONE_KEY = 'cas.onboardingDone'
+
+function readStoredKey(key: string, legacyKey: string): string | null {
+  try {
+    const v = localStorage.getItem(key)
+    if (v !== null) return v
+    const old = localStorage.getItem(legacyKey)
+    if (old !== null) {
+      localStorage.setItem(key, old)
+      return old
+    }
+  } catch {
+    /* ignore */
+  }
+  return null
+}
 
 function BrandMark(): React.ReactElement {
   return (
@@ -77,7 +95,7 @@ function MainApp(): React.ReactElement {
   const [notebookTab, setNotebookTab] = useState<NotebookTab>('notes')
   const [projects, setProjects] = useState<ProjectRow[]>([])
   const [activeId, setActiveId] = useState<string | null>(() =>
-    localStorage.getItem(ACTIVE_PROJECT_KEY)
+    readStoredKey(ACTIVE_PROJECT_KEY, LEGACY_ACTIVE_PROJECT_KEY)
   )
   const [connectedCount, setConnectedCount] = useState(0)
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => getStoredTheme())
@@ -231,12 +249,14 @@ function MainApp(): React.ReactElement {
   }
 
   const showOnboarding =
-    projects.length === 0 && !localStorage.getItem('cas.onboardingDone') && !api.appInfo.isE2E
+    projects.length === 0 &&
+    !readStoredKey(ONBOARDING_DONE_KEY, LEGACY_ONBOARDING_DONE_KEY) &&
+    !api.appInfo.isE2E
   if (showOnboarding) {
     return (
       <OnboardingWizard
         onDone={() => {
-          localStorage.setItem('cas.onboardingDone', '1')
+          localStorage.setItem(ONBOARDING_DONE_KEY, '1')
           void refreshProjects()
           void refreshAgentsSummary()
           setPage('relay')
@@ -261,7 +281,7 @@ function MainApp(): React.ReactElement {
           <BrandMark />
           <div className="min-w-0">
             <div className="truncate text-[13px] font-semibold leading-tight text-[var(--text-primary)]">
-              Cross-Agent Sync
+              Agent Switch
             </div>
             <div className="text-[11px] text-[var(--text-muted)]">AI 接力助手</div>
           </div>
@@ -378,7 +398,7 @@ function MainApp(): React.ReactElement {
 
               {relayMenuOpen && (
                 <div
-                  className="cas-pop-enter absolute right-0 top-full z-30 mt-2 w-56 rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)] p-1.5"
+                  className="as-pop-enter absolute right-0 top-full z-30 mt-2 w-56 rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)] p-1.5"
                   style={{ boxShadow: 'var(--shadow-pop)' }}
                 >
                   <div className="px-3 py-1.5 text-[11px] font-medium text-[var(--text-muted)]">
@@ -445,7 +465,7 @@ function MainApp(): React.ReactElement {
       {/* Gentle Toast */}
       {toast && (
         <div
-          className="cas-toast-enter fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs font-medium text-[var(--text-primary)]"
+          className="as-toast-enter fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs font-medium text-[var(--text-primary)]"
           style={{ boxShadow: 'var(--shadow-pop)' }}
         >
           <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />

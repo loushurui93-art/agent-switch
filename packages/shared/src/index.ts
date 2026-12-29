@@ -13,7 +13,8 @@ export {
 } from './schemas'
 export type { AgentKind, TaskStatus, ContextType } from './schemas'
 
-export const APP_DIR_NAME = '.agent-sync'
+export const APP_DIR_NAME = '.agent-switch'
+export const LEGACY_APP_DIR_NAME = '.agent-sync'
 export const MANIFEST_FILE = 'manifest.json'
 
 /**

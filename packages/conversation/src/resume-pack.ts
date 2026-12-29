@@ -7,9 +7,9 @@
  * AI agent, or persists it as a structured project handoff.
  */
 
-import type { Db } from '@cross-agent-sync/database'
-import * as core from '@cross-agent-sync/core'
-import { GLOBAL_PROJECT_ID, appError } from '@cross-agent-sync/shared'
+import type { Db } from '@agent-switch/database'
+import * as core from '@agent-switch/core'
+import { GLOBAL_PROJECT_ID, appError } from '@agent-switch/shared'
 import { assignConversationProject, getConversation, listMessagesSlice } from './search'
 
 export interface GitSummaryInput {
@@ -209,7 +209,7 @@ export function buildResumeContextPack(db: Db, opts: ResumePackOptions): ResumeP
     '',
     '---',
     '请先简述你对当前进展与目标的理解，然后在此基础上继续推进工作。',
-    '如果需要了解更早的讨论细节或工具执行输出，请用 cross-agent-sync 的 search_conversations / get_conversation 查询原会话的完整历史。'
+    '如果需要了解更早的讨论细节或工具执行输出，请用 agent-switch 的 search_conversations / get_conversation 查询原会话的完整历史。'
   ]
 
   const headerText = headerLines.join('\n')

@@ -1,6 +1,6 @@
 {
-  "name": "@cross-agent-sync/conversation",
-  "version": "0.5.4",
+  "name": "@agent-switch/conversation",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -11,9 +11,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@cross-agent-sync/core": "workspace:*",
-    "@cross-agent-sync/database": "workspace:*",
-    "@cross-agent-sync/shared": "workspace:*",
+    "@agent-switch/core": "workspace:*",
+    "@agent-switch/database": "workspace:*",
+    "@agent-switch/shared": "workspace:*",
     "fzstd": "^0.1.1"
   },
   "devDependencies": {

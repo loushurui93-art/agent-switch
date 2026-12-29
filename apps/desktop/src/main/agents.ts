@@ -3,7 +3,7 @@
  * DeepSeek Harness, preview/apply with content-hash confirmation (the UI
  * previews a plan; apply re-plans and refuses when the file changed in between).
  *
- * Stage 1: MCP runs as a single global `cross-agent-sync` server per agent
+ * Stage 1: MCP runs as a single global `agent-switch` server per agent
  * (no `projectId` required); rules files (`AGENTS.md` / `CLAUDE.md`) stay
  * per-project.
  */
@@ -17,14 +17,14 @@ import {
   planWrite,
   type AgentAdapter,
   type WritePlan
-} from '@cross-agent-sync/adapter-common'
-import { createZcodeAdapter } from '@cross-agent-sync/adapter-zcode'
-import { createCodexAdapter } from '@cross-agent-sync/adapter-codex'
-import { createClaudeCodeAdapter } from '@cross-agent-sync/adapter-claude-code'
-import { createAntigravityAdapter } from '@cross-agent-sync/adapter-antigravity'
-import { createDeepSeekHarnessAdapter } from '@cross-agent-sync/adapter-deepseek-harness'
-import * as core from '@cross-agent-sync/core'
-import { appError, type AgentKind } from '@cross-agent-sync/shared'
+} from '@agent-switch/adapter-common'
+import { createZcodeAdapter } from '@agent-switch/adapter-zcode'
+import { createCodexAdapter } from '@agent-switch/adapter-codex'
+import { createClaudeCodeAdapter } from '@agent-switch/adapter-claude-code'
+import { createAntigravityAdapter } from '@agent-switch/adapter-antigravity'
+import { createDeepSeekHarnessAdapter } from '@agent-switch/adapter-deepseek-harness'
+import * as core from '@agent-switch/core'
+import { appError, type AgentKind } from '@agent-switch/shared'
 import { db } from './services'
 
 export const adapters: Record<AgentKind, AgentAdapter> = {
@@ -47,7 +47,7 @@ export function serverEntry(): string {
 /** Build the global MCP server launch config for an agent (used by onboarding + doctor). */
 export function mcpConfigFor(agentId: AgentKind): Parameters<AgentAdapter['planMcpConfig']>[1] {
   return {
-    dbPath: join(app.getPath('userData'), 'cross-agent-sync.db'),
+    dbPath: join(app.getPath('userData'), 'agent-switch.db'),
     agentId,
     serverEntry: serverEntry(),
     // process.execPath is electron.exe in dev AND packaged — always run the

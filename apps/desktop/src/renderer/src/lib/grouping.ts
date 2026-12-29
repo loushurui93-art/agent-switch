@@ -2,8 +2,8 @@
  * Pure project-grouping and latest-time sorting helpers for the Relay view.
  */
 
-import type { ProjectRow } from '@cross-agent-sync/core'
-import { GLOBAL_PROJECT_ID } from '@cross-agent-sync/shared'
+import type { ProjectRow } from '@agent-switch/core'
+import { GLOBAL_PROJECT_ID } from '@agent-switch/shared'
 import type { ConversationRow, SearchHit } from './api'
 
 export interface ConversationProjectMeta {

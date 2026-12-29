@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { applyWrite } from '@cross-agent-sync/adapter-common'
+import { applyWrite } from '@agent-switch/adapter-common'
 import { createCodexAdapter, hasSection, removeSection, replaceOrAppendSection } from '../src'
 
 let chome: string
@@ -18,7 +18,7 @@ const CFG = {
   agentId: 'codex',
   serverEntry: 'C:/srv/dist/start.js'
 }
-const GLOBAL_SECTION = '[mcp_servers.cross-agent-sync]'
+const GLOBAL_SECTION = '[mcp_servers.agent-switch]'
 const LEGACY_PID = '2363e5c4-a254-4888-ba88-1e7abe25b3cb'
 
 describe('codex adapter', () => {
@@ -42,8 +42,8 @@ describe('codex adapter', () => {
     expect(saved).toContain('model = "gpt-5.2"')
     expect(saved).toContain('[mcp_servers.node_repl]')
     expect(saved).toContain(GLOBAL_SECTION)
-    expect(saved).toContain(`CAS_DB_PATH = "${CFG.dbPath}"`)
-    expect(saved).not.toContain('CAS_PROJECT_ID')
+    expect(saved).toContain(`AGENT_SWITCH_DB_PATH = "${CFG.dbPath}"`)
+    expect(saved).not.toContain('AGENT_SWITCH_PROJECT_ID')
     expect(a.mcpConfigStatus(root).configured).toBe(true)
   })
 
@@ -51,19 +51,19 @@ describe('codex adapter', () => {
     mkdirSync(chome, { recursive: true })
     writeFileSync(
       join(chome, 'config.toml'),
-      '[mcp_servers.cross-agent-sync-2363e5c4]\ncommand = "old"\n\n[mcp_servers.cross-agent-sync-99aaaaaa]\ncommand = "old2"\n\n[mcp_servers.other]\ncommand = "y"\n',
+      '[mcp_servers.cross-agent-sync]\ncommand = "old-global"\n\n[mcp_servers.cross-agent-sync-2363e5c4]\ncommand = "old"\n\n[mcp_servers.cross-agent-sync-99aaaaaa]\ncommand = "old2"\n\n[mcp_servers.other]\ncommand = "y"\n',
       'utf8'
     )
     const a = createCodexAdapter({ home: chome })
-    expect(a.mcpConfigStatus(root).detail).toContain('2 条旧版每项目配置')
+    expect(a.mcpConfigStatus(root).detail).toContain('3 条旧版配置')
 
     const plan = a.planMcpConfig(root, { ...CFG, serverEntry: 'C:/new/start.js' })
     const res = applyWrite(plan)
     const saved = readFileSync(join(chome, 'config.toml'), 'utf8')
     expect(saved).toContain('C:/new/start.js')
     expect(saved).not.toContain('"old"')
-    expect(saved).not.toContain('cross-agent-sync-2363e5c4')
-    expect(saved).not.toContain('cross-agent-sync-99aaaaaa')
+    expect(saved).not.toContain('"old-global"')
+    expect(saved).not.toContain('cross-agent-sync')
     expect(saved).toContain(GLOBAL_SECTION)
     expect(saved).toContain('[mcp_servers.other]')
     expect(readFileSync(res.backupPath!, 'utf8')).toContain('"old"')
@@ -81,11 +81,11 @@ describe('codex adapter', () => {
     a.removeMcpConfig(root, LEGACY_PID)
     const afterProj = readFileSync(join(chome, 'config.toml'), 'utf8')
     expect(hasSection(afterProj, 'mcp_servers.cross-agent-sync-2363e5c4')).toBe(false)
-    expect(hasSection(afterProj, 'mcp_servers.cross-agent-sync')).toBe(true)
+    expect(hasSection(afterProj, 'mcp_servers.agent-switch')).toBe(true)
 
     a.removeMcpConfig()
     const afterAll = readFileSync(join(chome, 'config.toml'), 'utf8')
-    expect(hasSection(afterAll, 'mcp_servers.cross-agent-sync')).toBe(false)
+    expect(hasSection(afterAll, 'mcp_servers.agent-switch')).toBe(false)
   })
 
   it('section primitives: replace/remove keep surrounding content', () => {

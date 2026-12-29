@@ -26,7 +26,8 @@ export const DEFAULT_IGNORES = [
   '**/.cache/**',
   '**/.tmp/**',
   '**/coverage/**',
-  '**/.agent-sync/**', // our own writes; context versions already tracked
+  '**/.agent-switch/**', // our own writes; context versions already tracked
+  '**/.agent-sync/**', // legacy project context directory
   '**/.zcode/**',
   '**/.env',
   '**/.env.*',

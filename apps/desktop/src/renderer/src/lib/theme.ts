@@ -1,6 +1,7 @@
 export type ThemeMode = 'light' | 'dark' | 'system'
 
-const THEME_KEY = 'cas.theme'
+const THEME_KEY = 'as.theme'
+const LEGACY_THEME_KEY = 'cas.theme'
 
 export function resolveTheme(mode: ThemeMode): 'light' | 'dark' {
   if (mode === 'system') {
@@ -22,7 +23,11 @@ export function applyTheme(mode: ThemeMode): 'light' | 'dark' {
 
 export function getStoredTheme(): ThemeMode {
   try {
-    const v = localStorage.getItem(THEME_KEY)
+    let v = localStorage.getItem(THEME_KEY)
+    if (!v) {
+      v = localStorage.getItem(LEGACY_THEME_KEY)
+      if (v) localStorage.setItem(THEME_KEY, v)
+    }
     if (v === 'light' || v === 'dark' || v === 'system') return v
   } catch {
     /* ignore */

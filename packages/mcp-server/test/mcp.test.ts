@@ -15,8 +15,8 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { createDatabase, type Db } from '@cross-agent-sync/database'
-import { createProject } from '@cross-agent-sync/core'
+import { createDatabase, type Db } from '@agent-switch/database'
+import { createProject } from '@agent-switch/core'
 import { buildServer, type ServerOptions } from '../src/index'
 
 let db: Db | undefined

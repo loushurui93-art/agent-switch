@@ -15,8 +15,8 @@ import {
   Sparkles,
   X
 } from 'lucide-react'
-import type { ProjectRow, WorkBriefing } from '@cross-agent-sync/core'
-import { GLOBAL_PROJECT_ID } from '@cross-agent-sync/shared'
+import type { ProjectRow, WorkBriefing } from '@agent-switch/core'
+import { GLOBAL_PROJECT_ID } from '@agent-switch/shared'
 import {
   api,
   type ConvProgress,
@@ -41,12 +41,16 @@ import {
 } from '../lib/labels'
 import MarkdownView from '../components/MarkdownView'
 
-const VIEW_MODE_KEY = 'cas.relayViewMode'
-const COLLAPSED_GROUPS_KEY = 'cas.collapsedProjectGroups'
+const VIEW_MODE_KEY = 'as.relayViewMode'
+const COLLAPSED_GROUPS_KEY = 'as.collapsedProjectGroups'
 
 function loadCollapsedGroups(): Record<string, boolean> {
   try {
-    const raw = localStorage.getItem(COLLAPSED_GROUPS_KEY)
+    let raw = localStorage.getItem(COLLAPSED_GROUPS_KEY)
+    if (!raw) {
+      raw = localStorage.getItem('cas.collapsedProjectGroups')
+      if (raw) localStorage.setItem(COLLAPSED_GROUPS_KEY, raw)
+    }
     if (!raw) return {}
     const parsed = JSON.parse(raw) as unknown
     return parsed && typeof parsed === 'object' ? (parsed as Record<string, boolean>) : {}
@@ -65,9 +69,16 @@ export default function RelayPage({
   onToast: (msg: string) => void
 }): React.ReactElement {
   const [scope, setScope] = useState<'global' | 'project'>('global')
-  const [viewMode, setViewMode] = useState<'project' | 'time'>(() =>
-    localStorage.getItem(VIEW_MODE_KEY) === 'time' ? 'time' : 'project'
-  )
+  const [viewMode, setViewMode] = useState<'project' | 'time'>(() => {
+    const cur = localStorage.getItem(VIEW_MODE_KEY)
+    if (cur === 'time' || cur === 'project') return cur
+    const old = localStorage.getItem('cas.relayViewMode')
+    if (old === 'time' || old === 'project') {
+      localStorage.setItem(VIEW_MODE_KEY, old)
+      return old
+    }
+    return 'project'
+  })
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() =>
     loadCollapsedGroups()
   )

@@ -62,8 +62,8 @@ export default function OnboardingWizard({ onDone }: { onDone: () => void }): Re
     setError(null)
     try {
       const p = await api.projects.create({ name: name.trim(), rootPath: rootPath.trim() })
-      localStorage.setItem('cas.activeProject', p.id)
-      localStorage.setItem('cas.onboardingDone', '1')
+      localStorage.setItem('as.activeProject', p.id)
+      localStorage.setItem('as.onboardingDone', '1')
       onDone()
     } catch (e) {
       setError(friendlyError(e))
@@ -73,7 +73,7 @@ export default function OnboardingWizard({ onDone }: { onDone: () => void }): Re
   }
 
   const skip = (): void => {
-    localStorage.setItem('cas.onboardingDone', '1')
+    localStorage.setItem('as.onboardingDone', '1')
     onDone()
   }
 
@@ -90,7 +90,7 @@ export default function OnboardingWizard({ onDone }: { onDone: () => void }): Re
             </div>
             <div>
               <div className="text-sm font-semibold text-[var(--text-primary)]">
-                欢迎使用 Cross-Agent Sync
+                欢迎使用 Agent Switch
               </div>
               <div className="text-xs text-[var(--text-muted)]">只需两步，让不同 AI 接力合作</div>
             </div>

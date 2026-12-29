@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { applyWrite } from '@cross-agent-sync/adapter-common'
+import { applyWrite } from '@agent-switch/adapter-common'
 import { createZcodeAdapter } from '../src'
 
 let zhome: string
@@ -20,9 +20,10 @@ const CFG = {
 }
 
 const USER_CONFIG = (home: string): string => join(home, 'cli', 'config.json')
-const GLOBAL_NAME = 'cross-agent-sync'
+const GLOBAL_NAME = 'agent-switch'
 const LEGACY_PID = '2363e5c4-a254-4888-ba88-1e7abe25b3cb'
 const LEGACY_ENTRY = 'cross-agent-sync-2363e5c4'
+const LEGACY_GLOBAL_ENTRY = 'cross-agent-sync'
 
 describe('zcode adapter', () => {
   it('detects installation by the .zcode home', () => {
@@ -47,8 +48,8 @@ describe('zcode adapter', () => {
     const entry = saved.mcp.servers[GLOBAL_NAME]
     expect(entry.type).toBe('stdio')
     expect(entry.args[0]).toBe(CFG.serverEntry)
-    expect(entry.env.CAS_DB_PATH).toBe(CFG.dbPath)
-    expect(entry.env.CAS_PROJECT_ID).toBeUndefined()
+    expect(entry.env.AGENT_SWITCH_DB_PATH).toBe(CFG.dbPath)
+    expect(entry.env.AGENT_SWITCH_PROJECT_ID).toBeUndefined()
     // strict schema: no unknown keys
     expect(Object.keys(entry).sort()).toEqual(['args', 'command', 'env', 'type'])
     expect(a.mcpConfigStatus(root).configured).toBe(true)
@@ -62,6 +63,7 @@ describe('zcode adapter', () => {
         mcp: {
           servers: {
             [LEGACY_ENTRY]: { command: 'old' },
+            [LEGACY_GLOBAL_ENTRY]: { command: 'old-global' },
             'cross-agent-sync-99aaaaaa': { command: 'old2' },
             keepOther: { command: 'z' }
           }
@@ -70,11 +72,12 @@ describe('zcode adapter', () => {
       'utf8'
     )
     const a = createZcodeAdapter({ home: zhome })
-    expect(a.mcpConfigStatus(root).detail).toContain('2 条旧版每项目配置')
+    expect(a.mcpConfigStatus(root).detail).toContain('3 条旧版配置')
 
     applyWrite(a.planMcpConfig(root, CFG))
     const saved = JSON.parse(readFileSync(USER_CONFIG(zhome), 'utf8'))
     expect(saved.mcp.servers[LEGACY_ENTRY]).toBeUndefined()
+    expect(saved.mcp.servers[LEGACY_GLOBAL_ENTRY]).toBeUndefined()
     expect(saved.mcp.servers['cross-agent-sync-99aaaaaa']).toBeUndefined()
     expect(saved.mcp.servers.keepOther).toEqual({ command: 'z' })
     expect(saved.mcp.servers[GLOBAL_NAME]).toBeTruthy()
@@ -112,7 +115,7 @@ describe('zcode adapter', () => {
     const a = createZcodeAdapter({ home: zhome })
     const f = a.rulesFile(root)
     expect(f.path).toBe(join(root, 'AGENTS.md'))
-    expect(f.content).toContain('cross-agent-sync')
+    expect(f.content).toContain('agent-switch')
     expect(f.content).toContain('get_work_briefing')
     expect(f.content).toContain('create_handoff')
   })

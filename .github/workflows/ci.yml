@@ -24,4 +24,4 @@ jobs:
       - name: Test
         run: pnpm test
       - name: Build desktop app
-        run: pnpm --filter @cross-agent-sync/desktop build
+        run: pnpm --filter @agent-switch/desktop build

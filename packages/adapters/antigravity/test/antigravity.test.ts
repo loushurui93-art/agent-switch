@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { applyWrite } from '@cross-agent-sync/adapter-common'
+import { applyWrite } from '@agent-switch/adapter-common'
 import { createAntigravityAdapter } from '../src'
 
 let dataDir: string
@@ -23,9 +23,10 @@ const CFG = {
   agentId: 'antigravity',
   serverEntry: 'C:/srv/dist/start.js'
 }
-const GLOBAL_NAME = 'cross-agent-sync'
+const GLOBAL_NAME = 'agent-switch'
 const LEGACY_PID = '2363e5c4-a254-4888-ba88-1e7abe25b3cb'
 const LEGACY_ENTRY = 'cross-agent-sync-2363e5c4'
+const LEGACY_GLOBAL_ENTRY = 'cross-agent-sync'
 
 describe('antigravity adapter', () => {
   it('detects installation by antigravity dataDir or configDir', () => {
@@ -53,7 +54,7 @@ describe('antigravity adapter', () => {
     applyWrite(a.planMcpConfig(root, CFG))
     const saved = JSON.parse(readFileSync(cfgPath, 'utf8'))
     expect(saved.mcpServers[GLOBAL_NAME].args[0]).toBe(CFG.serverEntry)
-    expect(saved.mcpServers[GLOBAL_NAME].env.CAS_AGENT_ID).toBe('antigravity')
+    expect(saved.mcpServers[GLOBAL_NAME].env.AGENT_SWITCH_AGENT_ID).toBe('antigravity')
 
     writeFileSync(cfgPath, '   \n\t  ', 'utf8')
     applyWrite(a.planMcpConfig(root, CFG))
@@ -72,18 +73,20 @@ describe('antigravity adapter', () => {
       JSON.stringify({
         mcpServers: {
           other: { command: 'node', args: ['other.js'] },
-          [LEGACY_ENTRY]: { command: 'old' }
+          [LEGACY_ENTRY]: { command: 'old' },
+          [LEGACY_GLOBAL_ENTRY]: { command: 'old-global' }
         }
       }),
       'utf8'
     )
-    expect(a.mcpConfigStatus().detail).toContain('1 条旧版每项目配置')
+    expect(a.mcpConfigStatus().detail).toContain('2 条旧版配置')
 
     applyWrite(a.planMcpConfig(root, CFG))
     const saved = JSON.parse(readFileSync(cfgPath, 'utf8'))
     expect(saved.mcpServers.other).toEqual({ command: 'node', args: ['other.js'] })
     expect(saved.mcpServers[LEGACY_ENTRY]).toBeUndefined()
-    expect(saved.mcpServers[GLOBAL_NAME].env.CAS_PROJECT_ID).toBeUndefined()
+    expect(saved.mcpServers[LEGACY_GLOBAL_ENTRY]).toBeUndefined()
+    expect(saved.mcpServers[GLOBAL_NAME].env.AGENT_SWITCH_PROJECT_ID).toBeUndefined()
 
     // Per-project removal should not delete the global server
     a.removeMcpConfig(root, LEGACY_PID)
@@ -100,6 +103,6 @@ describe('antigravity adapter', () => {
     const a = createAntigravityAdapter({ dataDir, configDir })
     const f = a.rulesFile(root)
     expect(f.path).toBe(join(root, 'AGENTS.md'))
-    expect(f.content).toContain('managed by cross-agent-sync')
+    expect(f.content).toContain('managed by agent-switch')
   })
 })

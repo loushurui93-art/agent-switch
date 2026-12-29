@@ -5,10 +5,10 @@
  * attribution (guide §12.2) and land in file_events with actor=system.
  */
 
-import type { Db } from '@cross-agent-sync/database'
-import { createMonitor, type Monitor } from '@cross-agent-sync/file-monitor'
-import { repoStatus } from '@cross-agent-sync/git-service'
-import * as core from '@cross-agent-sync/core'
+import type { Db } from '@agent-switch/database'
+import { createMonitor, type Monitor } from '@agent-switch/file-monitor'
+import { repoStatus } from '@agent-switch/git-service'
+import * as core from '@agent-switch/core'
 
 const monitors = new Map<string, Monitor>()
 

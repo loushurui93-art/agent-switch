@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { electronAPI } from '@electron-toolkit/preload'
-import type { IpcResult } from '@cross-agent-sync/shared'
+import type { IpcResult } from '@agent-switch/shared'
 
 /**
  * The only bridge into the main process (guide §15.1): a small, typed API
@@ -10,7 +10,7 @@ import type { IpcResult } from '@cross-agent-sync/shared'
 const api = {
   appInfo: {
     /** true when running under the E2E harness (skips onboarding, etc.) */
-    isE2E: !!process.env.CAS_E2E_DIR,
+    isE2E: !!process.env.AGENT_SWITCH_E2E_DIR,
     version: (() => {
       try {
         return ipcRenderer.sendSync('app:version') as string

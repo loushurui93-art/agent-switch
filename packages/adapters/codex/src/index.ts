@@ -2,9 +2,9 @@
  * Codex adapter (Stage 1 Global MCP Hub).
  *
  * Verified facts (cli 0.159.x on this machine, `codex mcp list` checked):
- * - Writes a SINGLE global `[mcp_servers.cross-agent-sync]` section in
+ * - Writes a SINGLE global `[mcp_servers.agent-switch]` section in
  *   `~/.codex/config.toml` with `command`, `args`, `env`, and auto-cleans
- *   legacy `[mcp_servers.cross-agent-sync-<pid8>]` sections.
+ *   legacy `[mcp_servers.cross-agent-sync]` / `*-<pid8>` sections.
  * - Surgically replaces only our own sections and preserves all other TOML
  *   sections and comments byte-for-byte.
  * - Reads `AGENTS.md` at the project root.
@@ -17,6 +17,7 @@ import {
   GLOBAL_SERVER_NAME,
   agentsMdContent,
   applyWrite,
+  legacyServerNameFor,
   planWrite,
   serverNameFor,
   type AgentAdapter,
@@ -24,12 +25,13 @@ import {
   type McpConfigStatus,
   type McpServerConfig,
   type WritePlan
-} from '@cross-agent-sync/adapter-common'
+} from '@agent-switch/adapter-common'
 
 export { serverNameFor }
 
 const GLOBAL_SECTION = `mcp_servers.${GLOBAL_SERVER_NAME}`
-const LEGACY_SECTION_RE = /^\[mcp_servers\.(cross-agent-sync-[0-9a-f]{8})\]$/i
+const LEGACY_SECTION_RE =
+  /^\[mcp_servers\.(cross-agent-sync(?:-[0-9a-f]{8})?|agent-switch-[0-9a-f]{8})\]$/i
 
 export interface CodexPaths {
   /** Codex home, defaults to ~/.codex (tests inject a temp dir). */
@@ -39,15 +41,15 @@ export interface CodexPaths {
 function serverSection(cfg: McpServerConfig): string {
   const envEntries = [
     ...Object.entries(cfg.extraEnv ?? {}).map(([k, v]) => `${k} = ${tomlString(v)}`),
-    `CAS_DB_PATH = ${tomlString(cfg.dbPath)}`,
-    `CAS_AGENT_ID = ${tomlString(cfg.agentId)}`
+    `AGENT_SWITCH_DB_PATH = ${tomlString(cfg.dbPath)}`,
+    `AGENT_SWITCH_AGENT_ID = ${tomlString(cfg.agentId)}`
   ]
   if (cfg.projectId) {
-    envEntries.push(`CAS_PROJECT_ID = ${tomlString(cfg.projectId)}`)
+    envEntries.push(`AGENT_SWITCH_PROJECT_ID = ${tomlString(cfg.projectId)}`)
   }
   return [
     `[${GLOBAL_SECTION}]`,
-    '# managed by cross-agent-sync',
+    '# managed by agent-switch',
     `command = ${tomlString(cfg.nodePath ?? process.execPath)}`,
     `args = [${tomlString(cfg.serverEntry)}]`,
     `env = { ${envEntries.join(', ')} }`
@@ -130,7 +132,10 @@ export function createCodexAdapter(paths: CodexPaths = {}): AgentAdapter {
       const p = configPath()
       const toml = existsSync(p) ? readFileSync(p, 'utf8') : ''
       const body = sectionBody(toml, GLOBAL_SECTION)
-      const isGlobal = body !== null && !body.includes('CAS_PROJECT_ID')
+      const isGlobal =
+        body !== null &&
+        !body.includes('AGENT_SWITCH_PROJECT_ID') &&
+        !body.includes('CAS_PROJECT_ID')
       const legacy = listLegacySections(toml)
       return {
         configured: isGlobal,
@@ -138,7 +143,7 @@ export function createCodexAdapter(paths: CodexPaths = {}): AgentAdapter {
         shadowed: false,
         detail:
           legacy.length > 0
-            ? `检测到 ${legacy.length} 条旧版每项目配置，重新配置将自动合并清理`
+            ? `检测到 ${legacy.length} 条旧版配置，重新配置将自动合并清理`
             : undefined
       }
     },
@@ -164,8 +169,9 @@ export function createCodexAdapter(paths: CodexPaths = {}): AgentAdapter {
       const toml = readFileSync(p, 'utf8')
       let next = toml
       if (projectId) {
-        // Only remove legacy per-project section; keep global section intact.
+        // Only remove legacy per-project sections; keep global section intact.
         next = removeSection(next, `mcp_servers.${serverNameFor(projectId)}`)
+        next = removeSection(next, `mcp_servers.${legacyServerNameFor(projectId)}`)
       } else {
         next = removeSection(next, GLOBAL_SECTION)
         for (const sec of listLegacySections(next)) {
@@ -174,7 +180,7 @@ export function createCodexAdapter(paths: CodexPaths = {}): AgentAdapter {
       }
       if (next === toml) return
       applyWrite(
-        planWrite({ path: p, content: next, description: 'remove cross-agent-sync section' })
+        planWrite({ path: p, content: next, description: 'remove agent-switch section' })
       )
     }
   }

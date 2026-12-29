@@ -6,18 +6,18 @@ import tailwindcss from '@tailwindcss/vite'
 // Workspace packages ship TypeScript sources; bundle them into the app
 // instead of externalizing (external resolution would fail at runtime).
 const WORKSPACE_PACKAGES = [
-  '@cross-agent-sync/adapter-antigravity',
-  '@cross-agent-sync/adapter-claude-code',
-  '@cross-agent-sync/adapter-codex',
-  '@cross-agent-sync/adapter-common',
-  '@cross-agent-sync/adapter-deepseek-harness',
-  '@cross-agent-sync/adapter-zcode',
-  '@cross-agent-sync/conversation',
-  '@cross-agent-sync/core',
-  '@cross-agent-sync/database',
-  '@cross-agent-sync/file-monitor',
-  '@cross-agent-sync/git-service',
-  '@cross-agent-sync/shared'
+  '@agent-switch/adapter-antigravity',
+  '@agent-switch/adapter-claude-code',
+  '@agent-switch/adapter-codex',
+  '@agent-switch/adapter-common',
+  '@agent-switch/adapter-deepseek-harness',
+  '@agent-switch/adapter-zcode',
+  '@agent-switch/conversation',
+  '@agent-switch/core',
+  '@agent-switch/database',
+  '@agent-switch/file-monitor',
+  '@agent-switch/git-service',
+  '@agent-switch/shared'
 ]
 
 export default defineConfig({

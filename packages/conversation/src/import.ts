@@ -5,8 +5,8 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto'
-import type { Db } from '@cross-agent-sync/database'
-import { AGENT_KINDS, GLOBAL_PROJECT_ID, nowIso, type AgentKind } from '@cross-agent-sync/shared'
+import type { Db } from '@agent-switch/database'
+import { AGENT_KINDS, GLOBAL_PROJECT_ID, nowIso, type AgentKind } from '@agent-switch/shared'
 import { messagePlainText, PARSER_VERSION, type NormalizedConversation } from './model'
 
 export const AGENT_IDS = AGENT_KINDS

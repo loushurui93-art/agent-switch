@@ -1,17 +1,16 @@
 /**
  * Handoff records (guide §7.2, §24.4): SQLite row for queries + a Markdown
- * file under `.agent-sync/handoffs/` for humans and Git.
+ * file under `.agent-switch/handoffs/` (or legacy `.agent-sync/`) for humans and Git.
  */
 
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { Db } from '@cross-agent-sync/database'
-import { repoStatus } from '@cross-agent-sync/git-service'
-import { nowIso } from '@cross-agent-sync/shared'
+import type { Db } from '@agent-switch/database'
+import { repoStatus } from '@agent-switch/git-service'
+import { nowIso } from '@agent-switch/shared'
 import { logAudit, type ActorType } from './audit'
-import { projectRoot } from './projects'
-import { APP_DIR_NAME } from './templates'
+import { projectRoot, resolveProjectAppDirName } from './projects'
 
 export interface HandoffRow {
   id: string
@@ -68,7 +67,7 @@ export function createHandoff(db: Db, input: CreateHandoffInput): HandoffRow {
   const focusFiles = input.focusFiles ?? []
 
   // Human-readable Markdown copy (guide §24.4 template)
-  const rel = join(APP_DIR_NAME, 'handoffs', `${now.slice(0, 10)}-${id.slice(0, 8)}.md`)
+  const rel = join(resolveProjectAppDirName(root), 'handoffs', `${now.slice(0, 10)}-${id.slice(0, 8)}.md`)
   const abs = join(root, rel)
   mkdirSync(dirname(abs), { recursive: true })
   const mdLines: string[] = [

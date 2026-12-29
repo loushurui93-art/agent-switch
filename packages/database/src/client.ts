@@ -10,7 +10,7 @@ import { DatabaseSync, type SQLInputValue, type StatementResultingChanges } from
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { nowIso } from '@cross-agent-sync/shared'
+import { nowIso } from '@agent-switch/shared'
 
 /**
  * Locate the SQL migrations folder across runtime layouts by probing

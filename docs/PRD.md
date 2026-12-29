@@ -1,6 +1,6 @@
-# PRD — Cross-Agent Sync
+# PRD — Agent Switch
 
-版本：0.2（基线来自《Cross-Agent Sync 详细开发指导》2026-11-16，现已覆盖 ZCode、Codex 与 Claude Code）
+版本：0.2（基线来自《Agent Switch 详细开发指导》2026-11-16，现已覆盖 ZCode、Codex 与 Claude Code）
 
 ## 定位
 
@@ -14,7 +14,7 @@
 
 | 子系统 | 内容 | V1 做法 |
 |---|---|---|
-| **Context Sync** | 项目介绍/架构/规范/任务状态/技术决策/交接记录 | `.agent-sync/` Markdown + MCP 读写 |
+| **Context Sync** | 项目介绍/架构/规范/任务状态/技术决策/交接记录 | `.agent-switch/` Markdown + MCP 读写 |
 | **Conversation Sync** | 会话标题/消息/工具调用摘要 | **导入**统一索引供搜索；不做无损互转 |
 | **Project Sync** | 文件变化/Git 状态 | Chokidar 记录事件 + Git 只读展示；不重造 Git |
 

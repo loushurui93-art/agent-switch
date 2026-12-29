@@ -17,9 +17,10 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import {
   GLOBAL_SERVER_NAME,
-  LEGACY_PROJECT_SERVER_RE,
   agentsMdContent,
   applyWrite,
+  isLegacyServerKey,
+  legacyServerNameFor,
   planWrite,
   serverNameFor,
   type AgentAdapter,
@@ -27,7 +28,7 @@ import {
   type McpConfigStatus,
   type McpServerConfig,
   type WritePlan
-} from '@cross-agent-sync/adapter-common'
+} from '@agent-switch/adapter-common'
 
 export { serverNameFor }
 
@@ -80,12 +81,13 @@ export function createAntigravityAdapter(paths: AntigravityPaths = {}): AgentAda
       const servers = parsed?.mcpServers as Record<string, unknown> | undefined
       const entry = servers?.[GLOBAL_SERVER_NAME] as Record<string, unknown> | undefined
       const env = entry?.env as Record<string, unknown> | undefined
-      const isGlobal = Boolean(entry) && !env?.CAS_PROJECT_ID
+      const isGlobal =
+        Boolean(entry) && !env?.AGENT_SWITCH_PROJECT_ID && !env?.CAS_PROJECT_ID
 
-      const legacyKeys = Object.keys(servers ?? {}).filter((k) => LEGACY_PROJECT_SERVER_RE.test(k))
+      const legacyKeys = Object.keys(servers ?? {}).filter((k) => isLegacyServerKey(k))
       const detail =
         legacyKeys.length > 0
-          ? `检测到 ${legacyKeys.length} 条旧版每项目配置，重新配置将自动合并清理`
+          ? `检测到 ${legacyKeys.length} 条旧版配置，重新配置将自动合并清理`
           : undefined
 
       return {
@@ -106,15 +108,15 @@ export function createAntigravityAdapter(paths: AntigravityPaths = {}): AgentAda
       const root = parsed ?? {}
       const servers = { ...((root.mcpServers as Record<string, unknown> | undefined) ?? {}) }
       for (const k of Object.keys(servers)) {
-        if (LEGACY_PROJECT_SERVER_RE.test(k)) delete servers[k]
+        if (isLegacyServerKey(k)) delete servers[k]
       }
 
       const env: Record<string, string> = {
         ...(cfg.extraEnv ?? {}),
-        CAS_DB_PATH: cfg.dbPath,
-        CAS_AGENT_ID: cfg.agentId
+        AGENT_SWITCH_DB_PATH: cfg.dbPath,
+        AGENT_SWITCH_AGENT_ID: cfg.agentId
       }
-      if (cfg.projectId) env.CAS_PROJECT_ID = cfg.projectId
+      if (cfg.projectId) env.AGENT_SWITCH_PROJECT_ID = cfg.projectId
 
       servers[GLOBAL_SERVER_NAME] = {
         command: cfg.nodePath ?? process.execPath,
@@ -138,10 +140,11 @@ export function createAntigravityAdapter(paths: AntigravityPaths = {}): AgentAda
       const nextServers = { ...servers }
       let changed = false
       if (projectId) {
-        const legacyName = serverNameFor(projectId)
-        if (legacyName in nextServers) {
-          delete nextServers[legacyName]
-          changed = true
+        for (const legacyName of [serverNameFor(projectId), legacyServerNameFor(projectId)]) {
+          if (legacyName in nextServers) {
+            delete nextServers[legacyName]
+            changed = true
+          }
         }
       } else {
         if (GLOBAL_SERVER_NAME in nextServers) {
@@ -149,7 +152,7 @@ export function createAntigravityAdapter(paths: AntigravityPaths = {}): AgentAda
           changed = true
         }
         for (const k of Object.keys(nextServers)) {
-          if (LEGACY_PROJECT_SERVER_RE.test(k)) {
+          if (isLegacyServerKey(k)) {
             delete nextServers[k]
             changed = true
           }
@@ -161,7 +164,7 @@ export function createAntigravityAdapter(paths: AntigravityPaths = {}): AgentAda
         planWrite({
           path: userConfig,
           content: `${JSON.stringify({ ...parsed, mcpServers: nextServers }, null, 2)}\n`,
-          description: 'remove cross-agent-sync entries from Antigravity MCP config'
+          description: 'remove agent-switch entries from Antigravity MCP config'
         })
       )
     }

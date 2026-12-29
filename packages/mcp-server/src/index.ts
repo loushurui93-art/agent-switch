@@ -1,5 +1,5 @@
 /**
- * Cross-Agent Sync MCP server (guide §10, Stage 1 Global Hub).
+ * Agent Switch MCP server (guide §10, Stage 1 Global Hub).
  *
  * Supports two modes:
  * - Global multi-project mode (`projectId` omitted): one server instance serves
@@ -14,8 +14,8 @@
 
 import { z } from 'zod'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import type { Db } from '@cross-agent-sync/database'
-import * as core from '@cross-agent-sync/core'
+import type { Db } from '@agent-switch/database'
+import * as core from '@agent-switch/core'
 import {
   getConversation,
   listMessagesSlice,
@@ -24,8 +24,8 @@ import {
   syncRecentFromSources,
   type LiveSyncOptions,
   type LiveSyncResult
-} from '@cross-agent-sync/conversation'
-import { AGENT_KINDS, CONTEXT_TYPES, appError } from '@cross-agent-sync/shared'
+} from '@agent-switch/conversation'
+import { AGENT_KINDS, CONTEXT_TYPES, appError } from '@agent-switch/shared'
 
 export interface ServerOptions {
   db: Db
@@ -125,7 +125,7 @@ export function buildServer(opts: ServerOptions): McpServer {
     if (all.length === 0) {
       throw appError(
         'PROJECT_NOT_FOUND',
-        'no managed projects registered yet — create or import a project in Cross-Agent Sync first'
+        'no managed projects registered yet — create or import a project in Agent Switch first'
       )
     }
     const list = all.map((p) => `${p.id}: ${p.name} (${p.rootPath})`).join('; ')
@@ -140,7 +140,7 @@ export function buildServer(opts: ServerOptions): McpServer {
     return syncRecentFromSources(db, liveSyncOpts)
   }
 
-  const server = new McpServer({ name: 'cross-agent-sync', version: '0.5.4' })
+  const server = new McpServer({ name: 'agent-switch', version: '1.0.0' })
 
   server.tool(
     'get_work_briefing',
@@ -170,8 +170,8 @@ export function buildServer(opts: ServerOptions): McpServer {
   server.tool(
     'list_projects',
     boundProjectId
-      ? 'List the project this Cross-Agent Sync instance is bound to'
-      : 'List all managed projects registered in Cross-Agent Sync',
+      ? 'List the project this Agent Switch instance is bound to'
+      : 'List all managed projects registered in Agent Switch',
     {},
     async () =>
       guard(() => {

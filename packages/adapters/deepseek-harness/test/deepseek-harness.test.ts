@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { applyWrite } from '@cross-agent-sync/adapter-common'
+import { applyWrite } from '@agent-switch/adapter-common'
 import {
   createDeepSeekHarnessAdapter,
   extractCordisPatchBlock,
@@ -43,14 +43,27 @@ describe('deepseek-harness adapter', () => {
     expect(a.mcpConfigStatus().configured).toBe(true)
     const first = readFileSync(patchPath, 'utf8')
     expect(first).toContain('@deepseek-ai/dsh-mcp-client')
-    expect(first).toContain('serverName: "cross-agent-sync"')
+    expect(first).toContain('serverName: "agent-switch"')
     expect(first).toContain('C:\\\\data\\\\cas.db')
 
     // Idempotent second write updates in place without duplicating markers
     applyWrite(a.planMcpConfig(root, { ...CFG, extraEnv: { ELECTRON_RUN_AS_NODE: '1' } }))
     const second = readFileSync(patchPath, 'utf8')
-    expect(second.match(/# cross-agent-sync:start/g)).toHaveLength(1)
+    expect(second.match(/# agent-switch:start/g)).toHaveLength(1)
     expect(second).toContain('ELECTRON_RUN_AS_NODE: "1"')
+
+    // Migrates legacy pre-1.0 cross-agent-sync marker block automatically
+    writeFileSync(
+      patchPath,
+      '# user header\n# cross-agent-sync:start\n- insert:\n    - id: mcp-cross-agent-sync\n# cross-agent-sync:end\n',
+      'utf8'
+    )
+    expect(a.mcpConfigStatus().detail).toContain('检测到旧版配置')
+    applyWrite(a.planMcpConfig(root, CFG))
+    const migrated = readFileSync(patchPath, 'utf8')
+    expect(migrated).not.toContain('cross-agent-sync:start')
+    expect(migrated).toContain('# agent-switch:start')
+    expect(migrated).toContain('# user header')
 
     // Leading comments + [] placeholder
     writeFileSync(patchPath, '# user header\n[]\n', 'utf8')
@@ -86,7 +99,7 @@ describe('deepseek-harness adapter', () => {
     applyWrite(a.planMcpConfig(root, CFG))
     const combined = readFileSync(patchPath, 'utf8')
     expect(combined).toContain('GITHUB_TOKEN: !!js process.env.GITHUB_TOKEN')
-    expect(combined).toContain('serverName: "cross-agent-sync"')
+    expect(combined).toContain('serverName: "agent-switch"')
 
     // Removal with projectId keeps global server intact
     a.removeMcpConfig(root, '2363e5c4-a254-4888-ba88-1e7abe25b3cb')
@@ -108,13 +121,13 @@ describe('deepseek-harness adapter', () => {
 
     const after = readFileSync(patchPath, 'utf8')
     expect(after).toBe('# keep comment\n[]\n')
-    expect(removeCordisPatchBlock(upsertCordisPatchBlock('', '# cross-agent-sync:start\n- insert: []\n# cross-agent-sync:end'))).toBe('[]\n')
+    expect(removeCordisPatchBlock(upsertCordisPatchBlock('', '# agent-switch:start\n- insert: []\n# agent-switch:end'))).toBe('[]\n')
   })
 
   it('writes shared AGENTS.md rules file', () => {
     const a = createDeepSeekHarnessAdapter({ home: dshHome })
     const f = a.rulesFile(root)
     expect(f.path).toBe(join(root, 'AGENTS.md'))
-    expect(f.content).toContain('managed by cross-agent-sync')
+    expect(f.content).toContain('managed by agent-switch')
   })
 })

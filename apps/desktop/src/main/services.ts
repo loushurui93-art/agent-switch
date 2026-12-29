@@ -7,9 +7,9 @@
 
 import { app, dialog, ipcMain } from 'electron'
 import { join } from 'path'
-import { createDatabase, type Db } from '@cross-agent-sync/database'
-import { sanitizeStoredCodexConversations } from '@cross-agent-sync/conversation'
-import * as core from '@cross-agent-sync/core'
+import { createDatabase, type Db } from '@agent-switch/database'
+import { sanitizeStoredCodexConversations } from '@agent-switch/conversation'
+import * as core from '@agent-switch/core'
 import {
   AgentActionSchema,
   appError,
@@ -35,7 +35,7 @@ import {
   TaskCreateSchema,
   TaskUpdateSchema,
   type IpcResult
-} from '@cross-agent-sync/shared'
+} from '@agent-switch/shared'
 import {
   agentsStatus,
   applyMcp,
@@ -50,6 +50,7 @@ import * as filesMod from './files'
 import { restartMonitors } from './files'
 import { runDoctor } from './doctor'
 import { loadPrefs, savePrefs } from './prefs'
+import { migrateLegacyUserData } from './migrate'
 import { applyRuntimePrefs, hideQuickRelayWindow, showMainWindow } from './index'
 
 let handle: Db | null = null
@@ -60,7 +61,18 @@ export function db(): Db {
 }
 
 export function initServices(): void {
-  const path = join(app.getPath('userData'), 'cross-agent-sync.db')
+  const userDataDir = app.getPath('userData')
+  if (!process.env.AGENT_SWITCH_E2E_DIR) {
+    try {
+      const m = migrateLegacyUserData(userDataDir, app.getPath('appData'))
+      if (m.migratedDb || m.migratedPrefs || m.migratedBackups > 0) {
+        console.log('[main] migrated legacy userData:', m)
+      }
+    } catch (e) {
+      console.warn('[main] legacy userData migration skipped:', e)
+    }
+  }
+  const path = join(userDataDir, 'agent-switch.db')
   handle = createDatabase(path)
   try {
     const res = sanitizeStoredCodexConversations(handle)

@@ -1,6 +1,6 @@
 {
-  "name": "@cross-agent-sync/adapter-codex",
-  "version": "0.5.4",
+  "name": "@agent-switch/adapter-codex",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -11,8 +11,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@cross-agent-sync/adapter-common": "workspace:*",
-    "@cross-agent-sync/shared": "workspace:*"
+    "@agent-switch/adapter-common": "workspace:*",
+    "@agent-switch/shared": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24.19.2",

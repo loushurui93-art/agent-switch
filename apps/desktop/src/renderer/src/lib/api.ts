@@ -3,14 +3,8 @@
  * values or thrown ApiFailures carrying the error code.
  */
 
-import type { IpcResult } from '@cross-agent-sync/shared'
-import type {
-  ContextDoc,
-  DecisionRow,
-  ProjectRow,
-  TaskRow,
-  WorkBriefing
-} from '@cross-agent-sync/core'
+import type { IpcResult } from '@agent-switch/shared'
+import type { ContextDoc, DecisionRow, ProjectRow, TaskRow, WorkBriefing } from '@agent-switch/core'
 
 export class ApiError extends Error {
   code: string

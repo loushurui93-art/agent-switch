@@ -8,18 +8,18 @@
 
 ### Project name / 项目名
 ```
-Cross-Agent Sync
+Agent Switch
 ```
 
 ### Project website / 项目主页
 ```
-https://github.com/loushurui93-art/cross-agent-sync
+https://github.com/loushurui93-art/agent-switch
 ```
 （仓库即主页；如需单独网站可后续用 GitHub Pages）
 
 ### Repository URL / 仓库地址
 ```
-https://github.com/loushurui93-art/cross-agent-sync
+https://github.com/loushurui93-art/agent-switch
 ```
 
 ### Open source license / 许可证
@@ -35,9 +35,9 @@ shared context across ZCode, Codex and Claude Code.
 
 ### Full description / 详细描述（如表单有长文本框）
 ```
-Cross-Agent Sync is a local-first desktop application (Windows, Electron)
+Agent Switch is a local-first desktop application (Windows, Electron)
 that gives AI coding agents a shared project memory. It maintains a
-versioned, human-readable context directory (.agent-sync/) in the user's
+versioned, human-readable context directory (.agent-switch/) in the user's
 project — overview, architecture, development state, rules, technical
 decisions and agent-to-agent handoffs — and exposes it to the agents
 through a local MCP (Model Context Protocol) server with 10 tools.
@@ -66,7 +66,7 @@ and publishes it to GitHub Releases; the workflow file is
 
 ### What artifacts do you want signed / 需要签名的产物
 ```
-The Windows NSIS installer (cross-agent-sync-<version>-setup.exe) and the
+The Windows NSIS installer (agent-switch-<version>-setup.exe) and the
 app executable inside it, published as GitHub Release assets.
 ```
 

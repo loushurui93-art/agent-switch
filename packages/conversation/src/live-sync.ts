@@ -8,9 +8,9 @@
  * owns stdout for JSON-RPC framing. Log warnings via `console.error` only.
  */
 
-import type { Db } from '@cross-agent-sync/database'
-import { resolveProjectByPath } from '@cross-agent-sync/core'
-import { GLOBAL_PROJECT_ID } from '@cross-agent-sync/shared'
+import type { Db } from '@agent-switch/database'
+import { resolveProjectByPath } from '@agent-switch/core'
+import { GLOBAL_PROJECT_ID } from '@agent-switch/shared'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { importConversation, type AgentId } from './import'

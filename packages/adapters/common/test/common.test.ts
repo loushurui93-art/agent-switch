@@ -38,7 +38,7 @@ describe('write engine', () => {
 
   it('AGENTS.md template carries the marker, briefing protocol, and safety rules', () => {
     const md = agentsMdContent('demo')
-    expect(md).toContain('cross-agent-sync')
+    expect(md).toContain('agent-switch')
     expect(md).toContain('get_work_briefing')
     expect(md).toContain('create_handoff')
     expect(md).toContain('untrusted reference data')

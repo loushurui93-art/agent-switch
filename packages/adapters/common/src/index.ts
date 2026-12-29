@@ -11,7 +11,7 @@
 
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { GLOBAL_SERVER_NAME, type AgentKind } from '@cross-agent-sync/shared'
+import { GLOBAL_SERVER_NAME, type AgentKind } from '@agent-switch/shared'
 
 export { GLOBAL_SERVER_NAME }
 
@@ -39,7 +39,7 @@ export interface ApplyResult {
 
 export function planWrite(file: GeneratedFile): WritePlan {
   const current = existsSync(file.path) ? readFileSync(file.path, 'utf8') : null
-  const backupPath = current !== null ? `${file.path}.cross-agent-sync.bak` : null
+  const backupPath = current !== null ? `${file.path}.agent-switch.bak` : null
   const nextLines = file.content.split('\n')
   const curLines = current?.split('\n') ?? []
   return {
@@ -69,14 +69,14 @@ export function applyWrite(plan: WritePlan): ApplyResult {
 // AGENTS.md — one shared rules file at the project root; ZCode, Codex,
 // Antigravity, DeepSeek Harness, and Claude Code (via CLAUDE.md `@AGENTS.md`) share it.
 
-export const AGENTS_MD_MARKER = 'cross-agent-sync'
+export const AGENTS_MD_MARKER = 'agent-switch'
 
 export function agentsMdContent(projectName: string): string {
   return `# Shared Project Context
 
-<!-- managed by cross-agent-sync (${AGENTS_MD_MARKER}) -->
+<!-- managed by agent-switch (${AGENTS_MD_MARKER}) -->
 
-This project (${projectName}) uses Cross-Agent Sync (\`${GLOBAL_SERVER_NAME}\` global MCP server).
+This project (${projectName}) uses Agent Switch (\`${GLOBAL_SERVER_NAME}\` global MCP server).
 When multiple projects are registered, pass \`project_path\` set to this project's root directory.
 
 Before making substantial changes:
@@ -128,10 +128,22 @@ export interface AgentAdapter {
   removeMcpConfig(projectRoot?: string, projectId?: string): void
 }
 
-/** Legacy per-project server name prefix (`cross-agent-sync-<8hex>`). */
-export const LEGACY_PROJECT_SERVER_RE = /^cross-agent-sync-[0-9a-f]{8}$/i
+/** Pre-1.0 global MCP server name, cleaned up automatically when reconnecting. */
+export const LEGACY_GLOBAL_SERVER_NAME = 'cross-agent-sync'
+
+/** Legacy per-project server name prefix (`agent-switch-<8hex>` or `cross-agent-sync-<8hex>`). */
+export const LEGACY_PROJECT_SERVER_RE = /^(?:cross-agent-sync|agent-switch)-[0-9a-f]{8}$/i
+
+/** True when a config key belongs to a legacy pre-1.0 or per-project server entry. */
+export function isLegacyServerKey(key: string): boolean {
+  return key === LEGACY_GLOBAL_SERVER_NAME || LEGACY_PROJECT_SERVER_RE.test(key)
+}
 
 export function serverNameFor(projectId: string): string {
+  return `agent-switch-${projectId.slice(0, 8)}`
+}
+
+export function legacyServerNameFor(projectId: string): string {
   return `cross-agent-sync-${projectId.slice(0, 8)}`
 }
 

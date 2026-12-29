@@ -21,14 +21,14 @@ const run = promisify(execFile)
 const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'docs', 'screenshots')
 mkdirSync(OUT, { recursive: true })
 
-const userData = mkdtempSync(join(tmpdir(), 'cas-shot-user-'))
-const projectDir = mkdtempSync(join(tmpdir(), 'cas-shot-proj-'))
+const userData = mkdtempSync(join(tmpdir(), 'as-shot-user-'))
+const projectDir = mkdtempSync(join(tmpdir(), 'as-shot-proj-'))
 mkdirSync(join(projectDir, 'src'), { recursive: true })
 writeFileSync(join(projectDir, 'src', 'index.ts'), 'export const answer = 42\n')
 
 const app = await electron.launch({
   args: ['.'],
-  env: { ...process.env, CAS_E2E_DIR: userData, NODE_ENV: 'production' }
+  env: { ...process.env, AGENT_SWITCH_E2E_DIR: userData, NODE_ENV: 'production' }
 })
 const page = await app.firstWindow()
 await page.setViewportSize({ width: 1280, height: 800 })

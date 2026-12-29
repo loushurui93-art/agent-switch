@@ -10,8 +10,8 @@ import {
   Save,
   Trash2
 } from 'lucide-react'
-import type { ContextDoc, DecisionRow, ProjectRow, TaskRow } from '@cross-agent-sync/core'
-import { TASK_STATUSES, type ContextType, type TaskStatus } from '@cross-agent-sync/shared'
+import type { ContextDoc, DecisionRow, ProjectRow, TaskRow } from '@agent-switch/core'
+import { TASK_STATUSES, type ContextType, type TaskStatus } from '@agent-switch/shared'
 import { api, ApiError } from '../lib/api'
 import { formatRelativeTime, friendlyError } from '../lib/labels'
 

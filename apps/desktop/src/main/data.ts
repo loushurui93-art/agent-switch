@@ -7,19 +7,19 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs'
 import { basename, join, resolve, sep } from 'node:path'
 import { app, ipcMain } from 'electron'
-import { createDatabase, type Db } from '@cross-agent-sync/database'
-import { appError } from '@cross-agent-sync/shared'
+import { createDatabase, type Db } from '@agent-switch/database'
+import { appError } from '@agent-switch/shared'
 import { z } from 'zod'
 import { closeServices, db, setHandle } from './services'
 import { restartMonitors } from './files'
 
-const dbPath = (): string => join(app.getPath('userData'), 'cross-agent-sync.db')
+const dbPath = (): string => join(app.getPath('userData'), 'agent-switch.db')
 const backupsDir = (): string => join(app.getPath('userData'), 'backups')
 
 export function backupNow(): { file: string } {
   const dir = backupsDir()
   mkdirSync(dir, { recursive: true })
-  const file = join(dir, `cross-agent-sync-${new Date().toISOString().replace(/[:.]/g, '-')}.db`)
+  const file = join(dir, `agent-switch-${new Date().toISOString().replace(/[:.]/g, '-')}.db`)
   db().exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`)
   return { file }
 }
@@ -28,14 +28,20 @@ export function listBackups(): Array<{ name: string; file: string }> {
   const dir = backupsDir()
   if (!existsSync(dir)) return []
   return readdirSync(dir)
-    .filter((f) => f.startsWith('cross-agent-sync-') && f.endsWith('.db'))
+    .filter(
+      (f) =>
+        (f.startsWith('agent-switch-') || f.startsWith('cross-agent-sync-')) && f.endsWith('.db')
+    )
     .sort()
     .reverse()
     .map((name) => ({ name, file: join(dir, name) }))
 }
 
 export function restoreBackup(name: string): { restoredFrom: string } {
-  if (basename(name) !== name || !/^cross-agent-sync-[A-Za-z0-9_-]+\.db$/.test(name)) {
+  if (
+    basename(name) !== name ||
+    !/^(?:agent-switch|cross-agent-sync)-[A-Za-z0-9_-]+\.db$/.test(name)
+  ) {
     throw appError('INVALID_INPUT', 'invalid backup filename')
   }
   const dir = backupsDir()

@@ -3,6 +3,18 @@
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.0.0] - 2026-12-29
+
+### Changed (Breaking Rebrand)
+- **Renamed Project to Agent Switch**: Renamed the GitHub repository (`loushurui93-art/agent-switch`), product name (**Agent Switch**), installer (`agent-switch-1.0.0-setup.exe`), executable (`agent-switch.exe`), Electron `appId` (`org.agentswitch.desktop`), workspace scope (`@agent-switch/*`), MCP server name (`agent-switch`), database filename (`agent-switch.db`), environment variables (`AGENT_SWITCH_*`), localStorage keys (`as.*`), and CSS animation classes (`.as-*`).
+- **Renamed Project Directory to `.agent-switch/`**: New projects scaffold `.agent-switch/`. Existing projects that already contain `.agent-sync/` continue to be recognized, read, written, and monitored automatically.
+
+### Added
+- **Seamless Pre-1.0 Migration**:
+  - First launch automatically migrates existing `@cross-agent-sync/desktop` SQLite database (`VACUUM INTO`, consolidating WAL pages), `app-prefs.json`, and backup snapshots into `@agent-switch/desktop` without deleting the legacy directory.
+  - Reconnecting tools in **我的工具** automatically removes legacy `cross-agent-sync` (global and per-project) MCP entries across Antigravity, ZCode, Codex, DeepSeek Harness, and Claude Code.
+  - Legacy `CAS_*` env vars, `cas.*` localStorage preferences, and `cross-agent-sync-*.db` backups remain recognized during upgrade.
+
 ## [0.5.4] - 2026-12-29
 
 ### Fixed
