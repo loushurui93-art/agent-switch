@@ -13,27 +13,41 @@ export default function QuickRelayPopup(): React.ReactElement {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    applyTheme(getStoredTheme())
-    void (async () => {
-      try {
-        const list = await api.projects.list()
-        setProjects(list)
-        const stored = localStorage.getItem('cas.activeProject')
-        if (stored && list.some((p) => p.id === stored)) {
-          setSelectedId(stored)
-        } else if (list.length > 0) {
-          setSelectedId(list[0].id)
+    const syncState = (): void => {
+      void (async () => {
+        try {
+          const prefs = await api.prefs.get()
+          applyTheme(prefs.theme)
+        } catch {
+          applyTheme(getStoredTheme())
         }
-      } catch {
-        /* ignore */
-      }
-    })()
+        try {
+          const list = await api.projects.list()
+          setProjects(list)
+          const stored = localStorage.getItem('cas.activeProject')
+          if (stored && list.some((p) => p.id === stored)) {
+            setSelectedId(stored)
+          } else if (list.length > 0) {
+            setSelectedId((prev) => (prev && list.some((p) => p.id === prev) ? prev : list[0].id))
+          } else {
+            setSelectedId('')
+          }
+        } catch {
+          /* ignore */
+        }
+      })()
+    }
 
+    syncState()
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') void api.window.hideQuickRelay()
     }
+    window.addEventListener('focus', syncState)
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('focus', syncState)
+      window.removeEventListener('keydown', onKey)
+    }
   }, [])
 
   const copyFor = async (targetId: string): Promise<void> => {

@@ -263,6 +263,37 @@ describe('rich handoff & work briefing', () => {
     expect(b2.fallbackHandoff?.reason).toBe('conversation_newer')
     expect(b2.briefingMarkdown).toContain('较早的正式交接摘要')
   })
+
+  it('buildWorkBriefing includes custom rules, architecture, and todo tasks while skipping blank templates', async () => {
+    const id = createProject(db, { name: 'demo', rootPath: root }).id
+    saveContext(db, { projectId: id, type: 'rules', content: '# Rules\n\n一律使用中文注释。' })
+    saveContext(db, {
+      projectId: id,
+      type: 'architecture',
+      content: '# Arch\n\n核心逻辑位于 packages/core。'
+    })
+    createTask(db, { projectId: id, title: '补全导出脚本' })
+
+    const b = await buildWorkBriefing(db, {
+      projectId: id,
+      gitStatus: {
+        isRepo: false,
+        branch: null,
+        headSha: null,
+        clean: true,
+        changedFiles: [],
+        recentCommits: []
+      }
+    })
+    expect(b.briefingMarkdown).toContain('编写习惯与必须遵守的规矩')
+    expect(b.briefingMarkdown).toContain('一律使用中文注释。')
+    expect(b.briefingMarkdown).toContain('项目结构说明')
+    expect(b.briefingMarkdown).toContain('核心逻辑位于 packages/core。')
+    expect(b.briefingMarkdown).toContain('[todo] 补全导出脚本')
+    // Untouched overview/development-state templates are omitted from briefingMarkdown
+    expect(b.briefingMarkdown).not.toContain('## 项目简介')
+    expect(b.briefingMarkdown).not.toContain('## 当前进度')
+  })
 })
 
 describe('path safety', () => {

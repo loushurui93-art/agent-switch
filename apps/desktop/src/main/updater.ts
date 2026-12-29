@@ -9,6 +9,7 @@
  */
 
 import { app, ipcMain, shell } from 'electron'
+import { markQuitting } from './index'
 
 export type UpdateState =
   | { phase: 'idle' }
@@ -191,6 +192,7 @@ export function registerUpdaterIpc(): void {
     try {
       const autoUpdaterPromise = loadAutoUpdater()
       void autoUpdaterPromise.then((autoUpdater) => {
+        markQuitting()
         autoUpdater.quitAndInstall(false, true) // run installer after quit
       })
       return ok({ installing: true })

@@ -6,9 +6,10 @@ function makeDb(): Db {
 }
 
 describe('database', () => {
-  it('migrates and enforces foreign keys', () => {
+  it('migrates and enforces foreign keys and busy timeout', () => {
     const db = makeDb()
     expect(db.get('PRAGMA foreign_keys')).toEqual({ foreign_keys: 1 })
+    expect(db.get('PRAGMA busy_timeout')).toEqual({ timeout: 5000 })
     db.close()
   })
 

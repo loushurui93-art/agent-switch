@@ -124,7 +124,7 @@ export async function runDoctor(): Promise<Finding[]> {
     status: projects.length > 0 ? 'ok' : 'warn',
     detail:
       projects.length === 0
-        ? '还没有项目——可直接在会话里查询全部历史，或在项目页导入工作目录'
+        ? '还没有添加项目——可直接在「接力台」查看全部聊天，或在「项目笔记」添加文件夹'
         : projects.map((p) => p.name).join('、')
   })
 
@@ -150,7 +150,7 @@ export async function runDoctor(): Promise<Finding[]> {
         ? st.detail
           ? `${st.path}（${st.detail}）`
           : st.path
-        : `未配置全局 MCP——去 Agent 接入页点一次「配置 ${a.displayName} 全局 MCP」`
+        : `未配置全局 MCP——去「我的工具」点一次「一键连上」即可连接 ${a.displayName}`
     })
 
     if (st.configured) {

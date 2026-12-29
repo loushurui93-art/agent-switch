@@ -3,6 +3,21 @@
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.3] - 2026-12-29
+
+### Added
+- **New Option B App Icon**: Replaced `build/icon.png`, `resources/icon.png` (`512×512`), `build/icon.ico` (6 sizes: `16–256`), `build/icon.icns` (`16–512`), and the in-app sidebar `BrandMark` with the CC-Switch-inspired warm paper-white rounded squircle & 3-color star-wheel vector icon. Enabled the window/taskbar icon across Windows too.
+- **Complete Project Notes Delivery**:
+  - `get_work_briefing` and copied Resume Context Packs now include `rules`（编写习惯与必须遵守的规矩）, `architecture`（结构说明）, recent `decisions`（定下的决定）, and `todo` tasks (while automatically skipping untouched blank template sections).
+  - MCP `get_project_context` now returns `rules` by default alongside `overview`, `architecture`, and `development-state`.
+
+### Fixed
+- **SQLite Concurrency Safety**: Added `PRAGMA busy_timeout = 5000` and `PRAGMA synchronous = NORMAL` to prevent `SQLITE_BUSY` errors when the desktop app and multiple MCP servers access the database concurrently.
+- **Backup Restore Hardening**: Validated backup filenames against path traversal, switched pre-restore snapshots to `VACUUM INTO` (preserving WAL pages), and cleared stale `-wal`/`-shm` sidecars before restoring.
+- **Single-Instance Lock & Update Restart**: Added `requestSingleInstanceLock()` (`second-instance` focuses the main window) and called `markQuitting()` inside `update:install` so `minimizeToTray` can no longer intercept an in-app update restart.
+- **Live File Watchers**: Creating or removing a project now immediately refreshes file monitors without requiring an app restart.
+- **UI & Dark-Mode Polish**: Added theme-aware dark-mode contrast tokens for agent badges, refreshed `QuickRelayPopup` theme/projects on window focus, added `Esc` to close the conversation reader drawer, updated stale `doctor` hints (`接力台` / `项目笔记` / `我的工具`), and surfaced a clear hint on `我的工具` when the active project has not written its guidance file yet.
+
 ## [0.5.2] - 2026-12-29
 
 ### Fixed

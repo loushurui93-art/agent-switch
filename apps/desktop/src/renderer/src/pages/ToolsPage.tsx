@@ -136,6 +136,7 @@ export default function ToolsPage({
 
   const installedCount = status?.agents.filter((a) => a.installed).length ?? 0
   const connectedCount = status?.agents.filter((a) => a.installed && a.mcp.configured).length ?? 0
+  const rulesReady = status?.agents.some((a) => a.installed && a.rulesWritten) ?? false
 
   return (
     <div className="mx-auto max-w-4xl px-8 py-7">
@@ -182,8 +183,16 @@ export default function ToolsPage({
           </span>
         </div>
         {active && (
-          <span className="text-xs text-[var(--text-muted)]">
-            连接时也会同步更新「{active.name}」的项目说明
+          <span
+            className={`text-xs ${
+              installedCount > 0 && !rulesReady
+                ? 'text-[var(--warning)]'
+                : 'text-[var(--text-muted)]'
+            }`}
+          >
+            {installedCount > 0 && !rulesReady
+              ? `「${active.name}」还没写入项目引导，点「一键连上全部」即可让 AI 自动读到项目笔记`
+              : `「${active.name}」项目引导已就绪`}
           </span>
         )}
       </div>

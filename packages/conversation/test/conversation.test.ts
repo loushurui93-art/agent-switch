@@ -6,7 +6,14 @@ import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 import zlib from 'node:zlib'
 import { createDatabase, type Db } from '@cross-agent-sync/database'
-import { createProject, createTask, createHandoff, saveContext, getLatestHandoff } from '@cross-agent-sync/core'
+import {
+  createProject,
+  createTask,
+  createHandoff,
+  recordDecision,
+  saveContext,
+  getLatestHandoff
+} from '@cross-agent-sync/core'
 import { GLOBAL_PROJECT_ID } from '@cross-agent-sync/shared'
 import {
   assignConversationProject,
@@ -375,6 +382,9 @@ describe('import + dedup + search', () => {
 
   it('builds a token-budgeted Resume Context Pack and creates handoff from conversation', () => {
     saveContext(db, { projectId, type: 'overview', content: '# Demo\nCross-agent sync engine.' })
+    saveContext(db, { projectId, type: 'rules', content: '# Rules\n保持简洁，禁止引入重依赖。' })
+    saveContext(db, { projectId, type: 'architecture', content: '# Arch\n主进程与渲染进程通过 IPC 通信。' })
+    recordDecision(db, { projectId, title: '默认温润纸白主题', summary: '长时间阅读更舒适' })
     createTask(db, { projectId, title: 'Finish Stage 2 UI' })
     createHandoff(db, { projectId, summary: 'Stage 1 shipped', fromAgent: 'codex' })
 
@@ -420,6 +430,9 @@ describe('import + dedup + search', () => {
     expect(projPack.markdown).toContain('Finish Stage 2 UI')
     expect(projPack.markdown).toContain('Stage 1 shipped')
     expect(projPack.markdown).toContain('Cross-agent sync engine.')
+    expect(projPack.markdown).toContain('保持简洁，禁止引入重依赖。')
+    expect(projPack.markdown).toContain('主进程与渲染进程通过 IPC 通信。')
+    expect(projPack.markdown).toContain('默认温润纸白主题')
     expect(projPack.markdown).toContain('src/app.ts')
 
     // Converting global conversation to project handoff also links it to the project

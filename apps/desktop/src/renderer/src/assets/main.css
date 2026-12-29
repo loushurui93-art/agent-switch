@@ -25,6 +25,16 @@
   --shadow-card: 0 1px 2px rgba(28, 25, 23, 0.04), 0 0 0 1px rgba(28, 25, 23, 0.01);
   --shadow-pop: 0 12px 32px rgba(28, 25, 23, 0.12), 0 2px 6px rgba(28, 25, 23, 0.06);
   --scrollbar-thumb: #d4d0c7;
+  --badge-agy-bg: rgba(217, 119, 6, 0.12);
+  --badge-agy-text: #b45309;
+  --badge-codex-bg: rgba(2, 132, 199, 0.12);
+  --badge-codex-text: #0369a1;
+  --badge-dsh-bg: rgba(8, 145, 178, 0.12);
+  --badge-dsh-text: #0e7490;
+  --badge-claude-bg: rgba(124, 58, 237, 0.12);
+  --badge-claude-text: #6d28d9;
+  --badge-zcode-bg: rgba(15, 118, 110, 0.12);
+  --badge-zcode-text: #0f766e;
 }
 
 [data-theme='dark'] {
@@ -52,6 +62,16 @@
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
   --shadow-pop: 0 16px 40px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
   --scrollbar-thumb: #3a3f4a;
+  --badge-agy-bg: rgba(251, 191, 36, 0.16);
+  --badge-agy-text: #fbbf24;
+  --badge-codex-bg: rgba(56, 189, 248, 0.16);
+  --badge-codex-text: #38bdf8;
+  --badge-dsh-bg: rgba(34, 211, 238, 0.16);
+  --badge-dsh-text: #22d3ee;
+  --badge-claude-bg: rgba(167, 139, 250, 0.16);
+  --badge-claude-text: #a78bfa;
+  --badge-zcode-bg: rgba(45, 212, 191, 0.16);
+  --badge-zcode-text: #2dd4bf;
 }
 
 html,

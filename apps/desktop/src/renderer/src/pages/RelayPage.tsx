@@ -160,6 +160,18 @@ export default function RelayPage({
     return off
   }, [refresh])
 
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        setOpen(null)
+        setResumePreview(null)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
+
   const filteredRows = useMemo(() => {
     return sortConversationsByLatest(
       rows.filter((c) => agentFilter === 'all' || c.agentId === agentFilter)

@@ -50,6 +50,8 @@ export interface WorkBriefing {
   budget: 'compact' | 'detailed'
   overview: string
   developmentState: string
+  rules: string
+  architecture: string
   handoff: HandoffRow | null
   fallbackHandoff: FallbackHandoff | null
   git: RepoStatus
@@ -57,6 +59,21 @@ export interface WorkBriefing {
   recentDecisions: DecisionRow[]
   recentConversations: BriefingConversationPointer[]
   briefingMarkdown: string
+}
+
+function hasSubstantiveContent(md: string): boolean {
+  const stripped = md
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => {
+      if (!line) return false
+      if (/^#{1,6}\s/.test(line)) return false
+      if (/^[-*]\s*\[\s*[xX ]?\s*\]\s*$/.test(line)) return false
+      if (/^[-*]\s*$/.test(line)) return false
+      if (/^[-*]\s*\[\s*[xX ]?\s*\]\s*（示例/.test(line)) return false
+      return true
+    })
+  return stripped.length > 0
 }
 
 function clip(text: string, maxChars: number): string {
@@ -116,6 +133,21 @@ export async function buildWorkBriefing(
   } catch {
     /* optional */
   }
+  let rules = ''
+  try {
+    rules = clip(readContext(db, project.id, 'rules').content, isDetailed ? 3000 : 1200)
+  } catch {
+    /* optional */
+  }
+  let architecture = ''
+  try {
+    architecture = clip(
+      readContext(db, project.id, 'architecture').content,
+      isDetailed ? 3000 : 1000
+    )
+  } catch {
+    /* optional */
+  }
 
   let git: RepoStatus
   if (opts.gitStatus) {
@@ -136,11 +168,11 @@ export async function buildWorkBriefing(
   }
 
   const allTasks = listTasks(db, project.id)
-  const activeTasks = allTasks.filter((t) =>
-    isDetailed
-      ? t.status === 'in_progress' || t.status === 'blocked' || t.status === 'todo'
-      : t.status === 'in_progress' || t.status === 'blocked'
-  )
+  const taskRank = (s: string): number => (s === 'in_progress' ? 0 : s === 'blocked' ? 1 : 2)
+  const activeTasks = allTasks
+    .filter((t) => t.status === 'in_progress' || t.status === 'blocked' || t.status === 'todo')
+    .sort((a, b) => taskRank(a.status) - taskRank(b.status))
+    .slice(0, isDetailed ? 20 : 10)
 
   const recentDecisions = listDecisions(db, project.id).slice(0, isDetailed ? 15 : 5)
   const handoff = getLatestHandoff(db, project.id)
@@ -270,11 +302,15 @@ export async function buildWorkBriefing(
     }
   }
 
+  if (hasSubstantiveContent(rules)) {
+    lines.push('', '## 编写习惯与必须遵守的规矩', '请严格遵守以下项目规矩与编写习惯：', '', rules)
+  }
+
   if (activeTasks.length > 0) {
     lines.push(
       '',
-      '## 进行中 / 受阻任务',
-      ...activeTasks.slice(0, isDetailed ? 20 : 10).map((t) => `- [${t.status}] ${t.title}`)
+      '## 进行中 / 待办任务',
+      ...activeTasks.map((t) => `- [${t.status}] ${t.title}`)
     )
   }
 
@@ -288,10 +324,13 @@ export async function buildWorkBriefing(
     )
   }
 
-  if (overview) {
+  if (hasSubstantiveContent(overview)) {
     lines.push('', '## 项目简介', overview)
   }
-  if (developmentState) {
+  if (hasSubstantiveContent(architecture)) {
+    lines.push('', '## 项目结构说明', architecture)
+  }
+  if (hasSubstantiveContent(developmentState)) {
     lines.push('', '## 当前进度', developmentState)
   }
 
@@ -322,6 +361,8 @@ export async function buildWorkBriefing(
     budget,
     overview,
     developmentState,
+    rules,
+    architecture,
     handoff,
     fallbackHandoff,
     git,

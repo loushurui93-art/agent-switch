@@ -140,11 +140,11 @@ export function buildServer(opts: ServerOptions): McpServer {
     return syncRecentFromSources(db, liveSyncOpts)
   }
 
-  const server = new McpServer({ name: 'cross-agent-sync', version: '0.5.2' })
+  const server = new McpServer({ name: 'cross-agent-sync', version: '0.5.3' })
 
   server.tool(
     'get_work_briefing',
-    'One-call project briefing combining overview, development state, live Git status, active tasks, key decisions, latest handoff (or automatic fallback snapshot from recent chats), and recent conversation pointers',
+    'One-call project briefing combining rules, overview, architecture, development state, live Git status, active/todo tasks, key decisions, latest handoff (or automatic fallback snapshot from recent chats), and recent conversation pointers',
     {
       ...projectSelectorShape,
       budget: z.enum(['compact', 'detailed']).optional(),
@@ -201,7 +201,7 @@ export function buildServer(opts: ServerOptions): McpServer {
         const projectId = resolveProject({ project_id, project_path })
         const wanted = sections?.length
           ? sections
-          : (['overview', 'architecture', 'development-state'] as const)
+          : (['overview', 'architecture', 'development-state', 'rules'] as const)
         const out: Record<string, unknown> = {}
         let maxVersion = 0
         let updatedAt = ''

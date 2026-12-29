@@ -50,6 +50,21 @@ function clip(text: string, maxChars: number): string {
   return `${t.slice(0, maxChars)}\n…（已截断，原长 ${t.length} 字符）`
 }
 
+function hasSubstantiveContent(md: string): boolean {
+  const stripped = md
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => {
+      if (!line) return false
+      if (/^#{1,6}\s/.test(line)) return false
+      if (/^[-*]\s*\[\s*[xX ]?\s*\]\s*$/.test(line)) return false
+      if (/^[-*]\s*$/.test(line)) return false
+      if (/^[-*]\s*\[\s*[xX ]?\s*\]\s*（示例/.test(line)) return false
+      return true
+    })
+  return stripped.length > 0
+}
+
 export function buildResumeContextPack(db: Db, opts: ResumePackOptions): ResumePackResult {
   const conv = getConversation(db, opts.conversationId)
   if (!conv) {
@@ -139,14 +154,52 @@ export function buildResumeContextPack(db: Db, opts: ResumePackOptions): ResumeP
     }
 
     try {
+      const rules = core.readContext(db, project.id, 'rules').content.trim()
+      if (hasSubstantiveContent(rules)) {
+        headerLines.push(
+          '',
+          '### 编写习惯与必须遵守的规矩',
+          '请严格遵守以下项目规矩与编写习惯：',
+          '',
+          clip(rules, 1200)
+        )
+      }
+    } catch {
+      /* ignore */
+    }
+
+    const decisions = core.listDecisions(db, project.id).slice(0, 8)
+    if (decisions.length > 0) {
+      headerLines.push(
+        '',
+        '### 定下的决定',
+        ...decisions.map((d) =>
+          d.summary ? `- **${d.title}**：${clip(d.summary, 180)}` : `- **${d.title}**`
+        )
+      )
+    }
+
+    try {
       const overview = core.readContext(db, project.id, 'overview').content.trim()
-      if (overview) headerLines.push('', '### 项目概览摘要', clip(overview, 800))
+      if (hasSubstantiveContent(overview)) {
+        headerLines.push('', '### 项目概览摘要', clip(overview, 800))
+      }
+    } catch {
+      /* ignore */
+    }
+    try {
+      const arch = core.readContext(db, project.id, 'architecture').content.trim()
+      if (hasSubstantiveContent(arch)) {
+        headerLines.push('', '### 项目结构说明', clip(arch, 800))
+      }
     } catch {
       /* ignore */
     }
     try {
       const devState = core.readContext(db, project.id, 'development-state').content.trim()
-      if (devState) headerLines.push('', '### 开发状态摘要', clip(devState, 1200))
+      if (hasSubstantiveContent(devState)) {
+        headerLines.push('', '### 开发状态摘要', clip(devState, 1200))
+      }
     } catch {
       /* ignore */
     }

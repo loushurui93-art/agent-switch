@@ -47,6 +47,7 @@ import {
 } from './agents'
 import * as conversationsMod from './conversations'
 import * as filesMod from './files'
+import { restartMonitors } from './files'
 import { runDoctor } from './doctor'
 import { loadPrefs, savePrefs } from './prefs'
 import { applyRuntimePrefs, hideQuickRelayWindow, showMainWindow } from './index'
@@ -123,6 +124,7 @@ export function registerIpc(): void {
   on('projects:list', Passthrough, () => core.listProjects(db()))
   on('projects:create', ProjectCreateSchema, (input) => {
     const p = core.createProject(db(), input)
+    void restartMonitors(db)
     // first auto-import for the new project (cheap scan; slight delay so the
     // UI renders first — a cold codex scan can take a few seconds)
     setTimeout(() => {
@@ -138,6 +140,7 @@ export function registerIpc(): void {
     const rootPath = core.getProject(db(), input.projectId).rootPath
     core.removeProject(db(), input.projectId)
     cleanupMcpConfigs(input.projectId, rootPath)
+    void restartMonitors(db)
     return { removed: input.projectId }
   })
 

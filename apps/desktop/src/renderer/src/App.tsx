@@ -28,18 +28,39 @@ const ACTIVE_PROJECT_KEY = 'cas.activeProject'
 
 function BrandMark(): React.ReactElement {
   return (
-    <svg viewBox="0 0 28 28" className="h-7 w-7 shrink-0" aria-hidden="true">
-      <rect width="28" height="28" rx="8" fill="var(--accent)" />
-      <path
-        d="M8.5 14a5.5 5.5 0 0 1 9.2-4.1l1.8 1.6M19.5 14a5.5 5.5 0 0 1-9.2 4.1l-1.8-1.6"
-        stroke="var(--accent-ink)"
+    <svg viewBox="0 0 64 64" className="h-7 w-7 shrink-0" aria-hidden="true">
+      <rect
+        x="2"
+        y="2"
+        width="60"
+        height="60"
+        rx="15"
+        fill="#FAF8F4"
+        stroke="#DDD6C9"
         strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        fill="none"
       />
-      <circle cx="9.2" cy="14" r="1.4" fill="var(--accent-ink)" />
-      <circle cx="18.8" cy="14" r="1.4" fill="var(--accent-ink)" />
+      <g transform="translate(32, 32)">
+        <g transform="rotate(30)">
+          <rect x="-4" y="-19" width="8" height="19" rx="4" fill="#2A9D8F" opacity="0.82" />
+        </g>
+        <g transform="rotate(150)">
+          <rect x="-4" y="-19" width="8" height="19" rx="4" fill="#E77A44" opacity="0.86" />
+        </g>
+        <g transform="rotate(270)">
+          <rect x="-4" y="-19" width="8" height="19" rx="4" fill="#F4B63A" opacity="0.9" />
+        </g>
+        <g transform="rotate(-12)">
+          <rect x="-4.5" y="-20" width="9" height="22" rx="4.5" fill="#0F766E" />
+        </g>
+        <g transform="rotate(108)">
+          <rect x="-4.5" y="-20" width="9" height="22" rx="4.5" fill="#E4693B" />
+        </g>
+        <g transform="rotate(228)">
+          <rect x="-4.5" y="-20" width="9" height="22" rx="4.5" fill="#F2AE30" />
+        </g>
+        <circle cx="0" cy="0" r="4.5" fill="#FAF8F4" />
+        <circle cx="0" cy="0" r="2" fill="#0F766E" />
+      </g>
     </svg>
   )
 }

@@ -4,8 +4,8 @@
  * (a pre-restore snapshot is taken automatically).
  */
 
-import { copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs'
+import { basename, join, resolve, sep } from 'node:path'
 import { app, ipcMain } from 'electron'
 import { createDatabase, type Db } from '@cross-agent-sync/database'
 import { appError } from '@cross-agent-sync/shared'
@@ -35,14 +35,35 @@ export function listBackups(): Array<{ name: string; file: string }> {
 }
 
 export function restoreBackup(name: string): { restoredFrom: string } {
-  const src = join(backupsDir(), name)
+  if (basename(name) !== name || !/^cross-agent-sync-[A-Za-z0-9_-]+\.db$/.test(name)) {
+    throw appError('INVALID_INPUT', 'invalid backup filename')
+  }
+  const dir = backupsDir()
+  const src = join(dir, name)
+  if (!resolve(src).startsWith(resolve(dir) + sep)) {
+    throw appError('INVALID_INPUT', 'invalid backup path')
+  }
   if (!existsSync(src)) throw appError('INVALID_INPUT', `no backup ${name}`)
   const target = dbPath()
   if (existsSync(target)) {
-    // safety snapshot of the current db before overwriting it
-    copyFileSync(target, join(backupsDir(), `pre-restore-${Date.now()}.db`))
+    // safety snapshot of the current db (including WAL pages) before overwriting it
+    mkdirSync(dir, { recursive: true })
+    const preFile = join(dir, `pre-restore-${Date.now()}.db`)
+    try {
+      db().exec(`VACUUM INTO '${preFile.replace(/'/g, "''")}'`)
+    } catch {
+      copyFileSync(target, preFile)
+    }
   }
   closeServices()
+  // Remove stale WAL/SHM sidecars so old frames cannot corrupt the restored DB
+  for (const suffix of ['-wal', '-shm']) {
+    try {
+      if (existsSync(`${target}${suffix}`)) unlinkSync(`${target}${suffix}`)
+    } catch {
+      /* ignore */
+    }
+  }
   copyFileSync(src, target)
   setHandle(createDatabase(target))
   void restartMonitors((): Db => db())

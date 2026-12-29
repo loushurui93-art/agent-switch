@@ -23,6 +23,21 @@ let quickWindow: BrowserWindow | null = null
 let tray: Tray | null = null
 let isQuitting = false
 
+const singleInstanceOk = process.env.CAS_E2E_DIR ? true : app.requestSingleInstanceLock()
+if (!singleInstanceOk) {
+  app.quit()
+} else if (!process.env.CAS_E2E_DIR) {
+  app.on('second-instance', () => showMainWindow())
+}
+
+export function markQuitting(): void {
+  isQuitting = true
+  if (quickWindow && !quickWindow.isDestroyed()) {
+    quickWindow.destroy()
+    quickWindow = null
+  }
+}
+
 function loadRendererRoute(win: BrowserWindow, hash = ''): void {
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
     const base = process.env['ELECTRON_RENDERER_URL'].replace(/#.*$/, '')
@@ -140,7 +155,7 @@ function createWindow(): void {
     show: false,
     autoHideMenuBar: true,
     backgroundColor: '#FAF9F7',
-    ...(process.platform === 'linux' ? { icon } : {}),
+    icon,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,
@@ -187,6 +202,7 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
+  if (!singleInstanceOk) return
   electronApp.setAppUserModelId('com.cross-agent-sync')
 
   // E2E isolation: tests set CAS_E2E_DIR so they never touch real data

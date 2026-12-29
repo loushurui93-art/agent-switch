@@ -25,36 +25,36 @@ export const AGENT_VISUALS: Record<string, AgentVisual> = {
     id: 'antigravity',
     label: '反重力',
     dot: '#d97706',
-    softBg: 'rgba(217, 119, 6, 0.12)',
-    text: '#b45309'
+    softBg: 'var(--badge-agy-bg)',
+    text: 'var(--badge-agy-text)'
   },
   codex: {
     id: 'codex',
     label: 'Codex',
     dot: '#0284c7',
-    softBg: 'rgba(2, 132, 199, 0.12)',
-    text: '#0369a1'
+    softBg: 'var(--badge-codex-bg)',
+    text: 'var(--badge-codex-text)'
   },
   'deepseek-harness': {
     id: 'deepseek-harness',
     label: 'DeepSeek',
     dot: '#0891b2',
-    softBg: 'rgba(8, 145, 178, 0.12)',
-    text: '#0e7490'
+    softBg: 'var(--badge-dsh-bg)',
+    text: 'var(--badge-dsh-text)'
   },
   'claude-code': {
     id: 'claude-code',
     label: 'Claude',
     dot: '#7c3aed',
-    softBg: 'rgba(124, 58, 237, 0.12)',
-    text: '#6d28d9'
+    softBg: 'var(--badge-claude-bg)',
+    text: 'var(--badge-claude-text)'
   },
   zcode: {
     id: 'zcode',
     label: 'ZCode',
     dot: '#0f766e',
-    softBg: 'rgba(15, 118, 110, 0.12)',
-    text: '#0f766e'
+    softBg: 'var(--badge-zcode-bg)',
+    text: 'var(--badge-zcode-text)'
   }
 }
 
