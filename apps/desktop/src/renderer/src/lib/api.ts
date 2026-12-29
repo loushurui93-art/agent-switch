@@ -134,6 +134,7 @@ export const api = {
             limit?: number
           }
     ) => call<ConversationRow[]>(A.conv.list(opts)),
+    workspaceNames: () => call<Record<string, string>>(A.conv.workspaceNames()),
     syncAll: (opts: { force?: boolean; limit?: number } = {}) =>
       call<GlobalSyncResult | { busy: true }>(A.conv.syncAll(opts)),
     assignProject: (conversationId: string, projectId: string) =>

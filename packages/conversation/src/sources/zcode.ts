@@ -7,8 +7,9 @@
 
 import { DatabaseSync } from 'node:sqlite'
 import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import type { NormalizedConversation, NormalizedMessage, NormalizedPart, SourceSummary } from '../model'
-import { makeTitle } from './codex'
+import { makeTitle, normalizePath } from './codex'
 
 export function listZcodeSessions(dbPath: string, cwd?: string): SourceSummary[] {
   if (!existsSync(dbPath)) return []
@@ -146,4 +147,43 @@ function summarizeInput(input: Record<string, unknown>): string {
   const cmd = input.command ?? input.path ?? input.pattern ?? input.query
   if (typeof cmd === 'string') return cmd.slice(0, 200)
   return JSON.stringify(input).slice(0, 200)
+}
+
+/**
+ * Read friendly project names mapped by normalized root path from ZCode's v2
+ * index (`~/.zcode/v2/tasks-index.sqlite`), strictly read-only. Active
+ * projects take precedence over deleted ones sharing the same root path.
+ */
+export function readZcodeProjectNames(zcodeHome: string): Record<string, string> {
+  const dbPath = join(zcodeHome, 'v2', 'tasks-index.sqlite')
+  if (!existsSync(dbPath)) return {}
+  let sqlite: DatabaseSync | null = null
+  try {
+    sqlite = new DatabaseSync(dbPath, { readOnly: true })
+    const rows = sqlite
+      .prepare(
+        "SELECT p.name AS name, pr.root_path AS rootPath FROM projects p " +
+          "JOIN project_roots pr ON pr.project_id = p.project_id " +
+          "WHERE p.name IS NOT NULL AND TRIM(p.name) != '' AND pr.root_path IS NOT NULL " +
+          'ORDER BY p.deleted ASC, p.updated_at DESC'
+      )
+      .all() as Array<{ name: unknown; rootPath: unknown }>
+    const map: Record<string, string> = {}
+    for (const r of rows) {
+      const norm = normalizePath(String(r.rootPath ?? ''))
+      const name = String(r.name ?? '').trim()
+      if (norm && name && !(norm in map)) {
+        map[norm] = name
+      }
+    }
+    return map
+  } catch {
+    return {}
+  } finally {
+    try {
+      sqlite?.close()
+    } catch {
+      /* ignore */
+    }
+  }
 }

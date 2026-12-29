@@ -28,6 +28,7 @@ import {
   loadZcodeSession,
   cleanCodexUserText,
   makeTitle,
+  readZcodeProjectNames,
   searchMessages,
   syncAllConversationsAsync,
   syncRecentFromSources
@@ -709,3 +710,46 @@ function writeCodexRolloutIn(chome: string, cwd: string): void {
     'utf8'
   )
 }
+
+describe('readZcodeProjectNames', () => {
+  it('returns empty object when v2/tasks-index.sqlite does not exist', () => {
+    const zhome = mkdtempSync(join(tmpdir(), 'cas-zn-empty-'))
+    expect(readZcodeProjectNames(zhome)).toEqual({})
+  })
+
+  it('maps normalized root paths to friendly names and prefers active over deleted', () => {
+    const zhome = mkdtempSync(join(tmpdir(), 'cas-zn-'))
+    mkdirSync(join(zhome, 'v2'), { recursive: true })
+    const s = new DatabaseSync(join(zhome, 'v2', 'tasks-index.sqlite'))
+    s.exec(`
+      CREATE TABLE projects (
+        project_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        deleted INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE project_roots (
+        project_id TEXT NOT NULL,
+        root_path TEXT NOT NULL,
+        PRIMARY KEY (project_id, root_path)
+      );
+    `)
+    const sharedRoot = 'C:\\Users\\Demo\\.zcode\\workspace\\11111111-1111-1111-1111-111111111111'
+    const deletedOnlyRoot = 'C:\\Users\\Demo\\.zcode\\workspace\\22222222-2222-2222-2222-222222222222'
+    s.prepare('INSERT INTO projects VALUES (?, ?, ?, ?)').run('p-old', '旧名字', 1, 9000)
+    s.prepare('INSERT INTO projects VALUES (?, ?, ?, ?)').run('p-new', '计算机网络实验', 0, 1000)
+    s.prepare('INSERT INTO projects VALUES (?, ?, ?, ?)').run('p-del', '已归档项目', 1, 5000)
+    s.prepare('INSERT INTO project_roots VALUES (?, ?)').run('p-old', sharedRoot)
+    s.prepare('INSERT INTO project_roots VALUES (?, ?)').run('p-new', sharedRoot)
+    s.prepare('INSERT INTO project_roots VALUES (?, ?)').run('p-del', deletedOnlyRoot)
+    s.close()
+
+    const names = readZcodeProjectNames(zhome)
+    expect(names['c:/users/demo/.zcode/workspace/11111111-1111-1111-1111-111111111111']).toBe(
+      '计算机网络实验'
+    )
+    expect(names['c:/users/demo/.zcode/workspace/22222222-2222-2222-2222-222222222222']).toBe(
+      '已归档项目'
+    )
+  })
+})

@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.1] - 2026-12-29
+
+### Added
+- **Collapsible Project-Grouped Relay View**:
+  - Added a **按项目 / 按时间** toggle on `接力台` (defaults to **按项目**, preference persisted in `localStorage`).
+  - **按项目** groups conversations across all agents by managed project or workspace folder, ordered by latest conversation time; click any project row to collapse or expand its conversations, with a **全部收起 / 全部展开** shortcut.
+  - Standalone conversations without a project directory are grouped under the **对话** section at the bottom.
+  - **按时间** flattens the list and sorts strictly newest-to-oldest with friendly project badges.
+- **Friendly ZCode Workspace Name Resolution**: Added read-only `readZcodeProjectNames` reading `~/.zcode/v2/tasks-index.sqlite` and exposed via `conv:workspaceNames` IPC so ZCode UUID workspaces display their real project names (preferring active projects over deleted ones).
+
 ## [0.5.0] - 2026-12-29
 
 ### Added

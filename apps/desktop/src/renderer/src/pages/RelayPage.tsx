@@ -3,10 +3,13 @@ import {
   ArrowRight,
   BookmarkPlus,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
+  Clock,
   Copy,
   FileText,
   Folder,
+  FolderOpen,
   RefreshCw,
   Search,
   Sparkles,
@@ -23,6 +26,11 @@ import {
   type SearchHit
 } from '../lib/api'
 import {
+  groupConversationsByProject,
+  resolveConversationProjectMeta,
+  sortConversationsByLatest
+} from '../lib/grouping'
+import {
   AGENT_ORDER,
   agentLabel,
   agentVisual,
@@ -30,6 +38,20 @@ import {
   friendlyError
 } from '../lib/labels'
 import MarkdownView from '../components/MarkdownView'
+
+const VIEW_MODE_KEY = 'cas.relayViewMode'
+const COLLAPSED_GROUPS_KEY = 'cas.collapsedProjectGroups'
+
+function loadCollapsedGroups(): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(COLLAPSED_GROUPS_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as unknown
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, boolean>) : {}
+  } catch {
+    return {}
+  }
+}
 
 export default function RelayPage({
   active,
@@ -41,6 +63,13 @@ export default function RelayPage({
   onToast: (msg: string) => void
 }): React.ReactElement {
   const [scope, setScope] = useState<'global' | 'project'>('global')
+  const [viewMode, setViewMode] = useState<'project' | 'time'>(() =>
+    localStorage.getItem(VIEW_MODE_KEY) === 'time' ? 'time' : 'project'
+  )
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() =>
+    loadCollapsedGroups()
+  )
+  const [workspaceNames, setWorkspaceNames] = useState<Record<string, string>>({})
   const [rows, setRows] = useState<ConversationRow[]>([])
   const [briefing, setBriefing] = useState<WorkBriefing | null>(null)
   const [busy, setBusy] = useState(false)
@@ -62,11 +91,14 @@ export default function RelayPage({
   }, [projects])
 
   const refresh = useCallback(async (): Promise<void> => {
-    const list =
+    const [list, wsNames] = await Promise.all([
       effectiveScope === 'project' && active
-        ? await api.conv.list({ projectId: active.id, limit: 300 })
-        : await api.conv.list({ limit: 300 })
+        ? api.conv.list({ projectId: active.id, limit: 300 })
+        : api.conv.list({ limit: 300 }),
+      api.conv.workspaceNames().catch(() => ({}))
+    ])
     setRows(list)
+    setWorkspaceNames(wsNames)
     if (active) {
       try {
         setBriefing(await api.conv.briefing(active.id))
@@ -82,11 +114,16 @@ export default function RelayPage({
     let cancelled = false
     void (async () => {
       try {
-        const list =
+        const [list, wsNames] = await Promise.all([
           effectiveScope === 'project' && active
-            ? await api.conv.list({ projectId: active.id, limit: 300 })
-            : await api.conv.list({ limit: 300 })
-        if (!cancelled) setRows(list)
+            ? api.conv.list({ projectId: active.id, limit: 300 })
+            : api.conv.list({ limit: 300 }),
+          api.conv.workspaceNames().catch(() => ({}))
+        ])
+        if (!cancelled) {
+          setRows(list)
+          setWorkspaceNames(wsNames)
+        }
       } catch {
         /* ignore */
       }
@@ -124,8 +161,40 @@ export default function RelayPage({
   }, [refresh])
 
   const filteredRows = useMemo(() => {
-    return rows.filter((c) => agentFilter === 'all' || c.agentId === agentFilter)
+    return sortConversationsByLatest(
+      rows.filter((c) => agentFilter === 'all' || c.agentId === agentFilter)
+    )
   }, [rows, agentFilter])
+
+  const grouped = useMemo(() => {
+    return groupConversationsByProject(filteredRows, projects, workspaceNames)
+  }, [filteredRows, projects, workspaceNames])
+
+  const setView = (next: 'project' | 'time'): void => {
+    setViewMode(next)
+    localStorage.setItem(VIEW_MODE_KEY, next)
+  }
+
+  const toggleGroup = (key: string): void => {
+    setCollapsedGroups((prev) => {
+      const next = { ...prev, [key]: !prev[key] }
+      localStorage.setItem(COLLAPSED_GROUPS_KEY, JSON.stringify(next))
+      return next
+    })
+  }
+
+  const allGroupsCollapsed =
+    grouped.groups.length > 0 && grouped.groups.every((g) => Boolean(collapsedGroups[g.key]))
+
+  const toggleAllGroups = (): void => {
+    const collapse = !allGroupsCollapsed
+    setCollapsedGroups((prev) => {
+      const next = { ...prev }
+      for (const g of grouped.groups) next[g.key] = collapse
+      localStorage.setItem(COLLAPSED_GROUPS_KEY, JSON.stringify(next))
+      return next
+    })
+  }
 
   const syncAll = async (): Promise<void> => {
     setBusy(true)
@@ -454,6 +523,32 @@ export default function RelayPage({
           <span className="ml-auto text-xs tabular-nums text-[var(--text-muted)]">
             {hits !== null ? `找到 ${hits.length} 条片段` : `共 ${filteredRows.length} 条聊天`}
           </span>
+          {effectiveScope === 'global' && hits === null && (
+            <div className="flex rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5 text-xs">
+              <button
+                onClick={() => setView('project')}
+                className={`flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 transition-colors ${
+                  viewMode === 'project'
+                    ? 'bg-[var(--bg-surface)] font-medium text-[var(--text-primary)] shadow-xs'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Folder className="h-3.5 w-3.5" />
+                按项目
+              </button>
+              <button
+                onClick={() => setView('time')}
+                className={`flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 transition-colors ${
+                  viewMode === 'time'
+                    ? 'bg-[var(--bg-surface)] font-medium text-[var(--text-primary)] shadow-xs'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Clock className="h-3.5 w-3.5" />
+                按时间
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -495,76 +590,250 @@ export default function RelayPage({
         </div>
       )}
 
-      {/* Conversation timeline */}
+      {/* Conversation list (project-grouped or flat timeline) */}
       {hits === null && (
-        <div className="space-y-2">
-          {filteredRows.map((c) => {
-            const v = agentVisual(c.agentId)
-            const pName =
-              c.projectId === GLOBAL_PROJECT_ID ? null : (projectNames.get(c.projectId) ?? null)
-            const activeTime = c.updatedAt || c.startedAt || c.importedAt
-            return (
-              <div
-                key={c.id}
-                className="group flex items-center justify-between gap-4 rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)] px-4 py-3.5 transition-all hover:border-[var(--border-strong)]"
-                style={{ boxShadow: 'var(--shadow-card)' }}
-              >
-                <button
-                  onClick={() => void openConversation(c)}
-                  className="min-w-0 flex-1 cursor-pointer text-left"
-                >
-                  <div className="flex items-center gap-2">
-                    <span
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium"
-                      style={{ backgroundColor: v.softBg, color: v.text }}
+        <div className="space-y-4">
+          {effectiveScope === 'global' && viewMode === 'project' ? (
+            <>
+              {grouped.groups.length > 0 && (
+                <section className="space-y-2.5">
+                  <div className="flex items-center justify-between px-1">
+                    <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)]">
+                      <span>项目</span>
+                      <span className="tabular-nums">({grouped.groups.length})</span>
+                    </div>
+                    <button
+                      onClick={toggleAllGroups}
+                      className="cursor-pointer rounded-lg px-2 py-1 text-xs text-[var(--text-muted)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
                     >
-                      <span
-                        className="h-1.5 w-1.5 rounded-full"
-                        style={{ backgroundColor: v.dot }}
-                      />
-                      {v.label}
-                    </span>
-                    <span className="truncate text-[14px] font-medium text-[var(--text-primary)]">
-                      {c.title || '未命名聊天'}
-                    </span>
-                    {pName && (
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
-                        <Folder className="h-3 w-3" />
-                        {pName}
-                      </span>
-                    )}
+                      {allGroupsCollapsed ? '全部展开' : '全部收起'}
+                    </button>
                   </div>
-                  <div className="mt-1 flex items-center gap-2 text-xs text-[var(--text-muted)]">
-                    <span className="tabular-nums">{c.messageCount} 条消息</span>
-                    <span>·</span>
-                    <span>{formatRelativeTime(activeTime)}</span>
-                    {!pName && c.cwd && (
-                      <>
-                        <span>·</span>
-                        <span className="truncate" title={c.cwd}>
-                          {c.cwd.split(/[\\/]/).pop() || c.cwd}
+
+                  {grouped.groups.map((g) => {
+                    const collapsed = Boolean(collapsedGroups[g.key])
+                    return (
+                      <div
+                        key={g.key}
+                        className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)]"
+                        style={{ boxShadow: 'var(--shadow-card)' }}
+                      >
+                        <button
+                          onClick={() => toggleGroup(g.key)}
+                          aria-expanded={!collapsed}
+                          title={g.subtitle ?? undefined}
+                          className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--bg-subtle)]/70"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            {collapsed ? (
+                              <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                            ) : (
+                              <ChevronDown className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                            )}
+                            {collapsed ? (
+                              <Folder className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
+                            ) : (
+                              <FolderOpen className="h-4 w-4 shrink-0 text-[var(--accent)]" />
+                            )}
+                            <span className="truncate text-[14px] font-semibold text-[var(--text-primary)]">
+                              {g.name}
+                            </span>
+                            <span className="shrink-0 rounded-full bg-[var(--bg-subtle)] px-2 py-0.5 text-[11px] font-medium tabular-nums text-[var(--text-muted)]">
+                              {g.conversations.length}
+                            </span>
+                          </div>
+                          {g.latestMs > 0 && (
+                            <span className="shrink-0 text-xs tabular-nums text-[var(--text-muted)]">
+                              {formatRelativeTime(new Date(g.latestMs).toISOString())}
+                            </span>
+                          )}
+                        </button>
+
+                        {!collapsed && (
+                          <div className="divide-y divide-[var(--border)]/70 border-t border-[var(--border)]">
+                            {g.conversations.map((c) => {
+                              const v = agentVisual(c.agentId)
+                              const activeTime = c.updatedAt || c.startedAt || c.importedAt
+                              return (
+                                <div
+                                  key={c.id}
+                                  className="group flex items-center justify-between gap-4 py-2.5 pl-9 pr-4 transition-colors hover:bg-[var(--bg-canvas)]/70"
+                                >
+                                  <button
+                                    onClick={() => void openConversation(c)}
+                                    className="min-w-0 flex-1 cursor-pointer text-left"
+                                  >
+                                    <div className="flex items-center gap-2">
+                                      <span
+                                        className="inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
+                                        style={{ backgroundColor: v.softBg, color: v.text }}
+                                      >
+                                        <span
+                                          className="h-1.5 w-1.5 rounded-full"
+                                          style={{ backgroundColor: v.dot }}
+                                        />
+                                        {v.label}
+                                      </span>
+                                      <span className="truncate text-[13.5px] font-medium text-[var(--text-primary)]">
+                                        {c.title || '未命名聊天'}
+                                      </span>
+                                    </div>
+                                    <div className="mt-0.5 flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                                      <span className="tabular-nums">{c.messageCount} 条消息</span>
+                                      <span>·</span>
+                                      <span>{formatRelativeTime(activeTime)}</span>
+                                    </div>
+                                  </button>
+                                  <button
+                                    onClick={() => void copyConversationRelay(c)}
+                                    disabled={copyingId === c.id}
+                                    className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:opacity-50"
+                                  >
+                                    {copyingId === c.id ? (
+                                      '复制中…'
+                                    ) : (
+                                      <>
+                                        接着聊
+                                        <ArrowRight className="h-3.5 w-3.5" />
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </section>
+              )}
+
+              {grouped.ungrouped.length > 0 && (
+                <section className="space-y-2">
+                  <div className="flex items-center gap-1.5 px-1 text-xs font-medium text-[var(--text-muted)]">
+                    <span>对话</span>
+                    <span className="tabular-nums">({grouped.ungrouped.length})</span>
+                  </div>
+                  {grouped.ungrouped.map((c) => {
+                    const v = agentVisual(c.agentId)
+                    const activeTime = c.updatedAt || c.startedAt || c.importedAt
+                    return (
+                      <div
+                        key={c.id}
+                        className="group flex items-center justify-between gap-4 rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)] px-4 py-3.5 transition-all hover:border-[var(--border-strong)]"
+                        style={{ boxShadow: 'var(--shadow-card)' }}
+                      >
+                        <button
+                          onClick={() => void openConversation(c)}
+                          className="min-w-0 flex-1 cursor-pointer text-left"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium"
+                              style={{ backgroundColor: v.softBg, color: v.text }}
+                            >
+                              <span
+                                className="h-1.5 w-1.5 rounded-full"
+                                style={{ backgroundColor: v.dot }}
+                              />
+                              {v.label}
+                            </span>
+                            <span className="truncate text-[14px] font-medium text-[var(--text-primary)]">
+                              {c.title || '未命名聊天'}
+                            </span>
+                          </div>
+                          <div className="mt-1 flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                            <span className="tabular-nums">{c.messageCount} 条消息</span>
+                            <span>·</span>
+                            <span>{formatRelativeTime(activeTime)}</span>
+                          </div>
+                        </button>
+                        <button
+                          onClick={() => void copyConversationRelay(c)}
+                          disabled={copyingId === c.id}
+                          className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:opacity-50"
+                        >
+                          {copyingId === c.id ? (
+                            '复制中…'
+                          ) : (
+                            <>
+                              接着聊
+                              <ArrowRight className="h-3.5 w-3.5" />
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )
+                  })}
+                </section>
+              )}
+            </>
+          ) : (
+            <div className="space-y-2">
+              {filteredRows.map((c) => {
+                const v = agentVisual(c.agentId)
+                const meta = resolveConversationProjectMeta(c, projects, workspaceNames)
+                const activeTime = c.updatedAt || c.startedAt || c.importedAt
+                return (
+                  <div
+                    key={c.id}
+                    className="group flex items-center justify-between gap-4 rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)] px-4 py-3.5 transition-all hover:border-[var(--border-strong)]"
+                    style={{ boxShadow: 'var(--shadow-card)' }}
+                  >
+                    <button
+                      onClick={() => void openConversation(c)}
+                      className="min-w-0 flex-1 cursor-pointer text-left"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium"
+                          style={{ backgroundColor: v.softBg, color: v.text }}
+                        >
+                          <span
+                            className="h-1.5 w-1.5 rounded-full"
+                            style={{ backgroundColor: v.dot }}
+                          />
+                          {v.label}
                         </span>
-                      </>
-                    )}
+                        <span className="truncate text-[14px] font-medium text-[var(--text-primary)]">
+                          {c.title || '未命名聊天'}
+                        </span>
+                        {meta && (
+                          <span
+                            title={meta.subtitle ?? undefined}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--bg-subtle)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]"
+                          >
+                            <Folder className="h-3 w-3" />
+                            {meta.name}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1 flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                        <span className="tabular-nums">{c.messageCount} 条消息</span>
+                        <span>·</span>
+                        <span>{formatRelativeTime(activeTime)}</span>
+                      </div>
+                    </button>
+                    <button
+                      onClick={() => void copyConversationRelay(c)}
+                      disabled={copyingId === c.id}
+                      className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:opacity-50"
+                    >
+                      {copyingId === c.id ? (
+                        '复制中…'
+                      ) : (
+                        <>
+                          接着聊
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </>
+                      )}
+                    </button>
                   </div>
-                </button>
-                <button
-                  onClick={() => void copyConversationRelay(c)}
-                  disabled={copyingId === c.id}
-                  className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:opacity-50"
-                >
-                  {copyingId === c.id ? (
-                    '复制中…'
-                  ) : (
-                    <>
-                      接着聊
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </>
-                  )}
-                </button>
-              </div>
-            )
-          })}
+                )
+              })}
+            </div>
+          )}
 
           {filteredRows.length === 0 && (
             <div className="rounded-2xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)]/50 p-10 text-center">

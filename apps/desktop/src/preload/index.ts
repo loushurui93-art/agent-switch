@@ -121,6 +121,8 @@ const api = {
         'conv:list',
         typeof opts === 'string' ? { projectId: opts } : (opts ?? {})
       ) as Promise<IpcResult<unknown>>,
+    workspaceNames: () =>
+      ipcRenderer.invoke('conv:workspaceNames', {}) as Promise<IpcResult<unknown>>,
     syncAll: (opts: { force?: boolean; limit?: number } = {}) =>
       ipcRenderer.invoke('conv:syncAll', opts) as Promise<IpcResult<unknown>>,
     assignProject: (conversationId: string, projectId: string) =>

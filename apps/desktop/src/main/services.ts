@@ -201,6 +201,7 @@ export function registerIpc(): void {
     })
   )
   on('conv:list', ConversationListSchema, (input) => conversationsMod.listRecent(db(), input))
+  on('conv:workspaceNames', Passthrough, () => conversationsMod.workspaceNames())
   on('conv:syncAll', ConversationSyncAllSchema, (input) =>
     conversationsMod.syncAllGlobal(db(), input)
   )

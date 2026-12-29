@@ -7,6 +7,7 @@
  * - Progress is broadcast to all windows so the UI can show live status.
  */
 
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { app, webContents } from 'electron'
 import type { Db } from '@cross-agent-sync/database'
@@ -18,6 +19,7 @@ import {
   importProjectConversations,
   listMessages,
   listRecentConversations,
+  readZcodeProjectNames,
   searchMessages,
   syncAllConversationsAsync,
   type GitSummaryInput
@@ -143,6 +145,12 @@ export function listRecent(
 
 export function messagesOf(db: Db, conversationId: string): unknown {
   return listMessages(db, conversationId)
+}
+
+export function workspaceNames(): Record<string, string> {
+  if (process.env.CAS_E2E_DIR) return {}
+  const zcodeHome = process.env.CAS_ZCODE_HOME || join(homedir(), '.zcode')
+  return readZcodeProjectNames(zcodeHome)
 }
 
 export function search(

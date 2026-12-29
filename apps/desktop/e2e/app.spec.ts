@@ -54,6 +54,12 @@ test('launches with the relay home view', async () => {
   await expect(sidebar.getByRole('button', { name: '设置' })).toBeVisible()
   await expect(page.getByRole('button', { name: '全部聊天' })).toBeVisible()
   await expect(page.getByRole('button', { name: '换个 AI 接着聊' })).toBeVisible()
+  const byProject = page.getByRole('button', { name: '按项目', exact: true })
+  const byTime = page.getByRole('button', { name: '按时间', exact: true })
+  await expect(byProject).toBeVisible()
+  await expect(byTime).toBeVisible()
+  await byTime.click()
+  await byProject.click()
 })
 
 test('creates a project and scaffolds .agent-sync', async () => {
