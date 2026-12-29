@@ -75,6 +75,12 @@ export interface HandoffRow {
   summary: string
   completedTasksJson: string | null
   nextStepsJson: string | null
+  gitBranch?: string | null
+  gitHeadSha?: string | null
+  dirtyFilesJson?: string | null
+  openQuestionsJson?: string | null
+  verificationStatus?: string | null
+  sourceConversationId?: string | null
   createdAt: string
 }
 

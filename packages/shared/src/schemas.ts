@@ -154,6 +154,23 @@ export const AgentActionSchema = McpPlanSchema.extend({
   expectedHash: z.string().min(8)
 })
 
+export const QuickRelaySchema = z.object({
+  projectId: z.string().min(1).optional(),
+  conversationId: z.string().min(1).optional(),
+  targetAgent: z.string().max(100).optional()
+})
+
+export const DecisionCreateSchema = ProjectIdSchema.extend({
+  title: z.string().trim().min(1).max(300),
+  summary: z.string().max(5_000).optional()
+})
+
+export const PrefsSaveSchema = z.object({
+  theme: z.enum(['light', 'dark', 'system']).optional(),
+  minimizeToTray: z.boolean().optional(),
+  quickRelayShortcut: z.string().max(80).optional()
+})
+
 /** Uniform IPC envelope: successes carry data, failures carry a code. */
 export interface IpcOk<T> {
   ok: true

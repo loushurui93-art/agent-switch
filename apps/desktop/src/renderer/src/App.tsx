@@ -1,30 +1,109 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  ArrowRight,
+  BookOpen,
+  Check,
+  FolderPlus,
+  MessageSquareText,
+  Moon,
+  Plug,
+  Settings,
+  Sparkles,
+  Sun
+} from 'lucide-react'
 import type { ProjectRow } from '@cross-agent-sync/core'
 import { api } from './lib/api'
-import WorkspacePage, { type WorkspaceTab } from './pages/WorkspacePage'
-import AgentsPage from './pages/AgentsPage'
-import ConversationsPage from './pages/ConversationsPage'
+import { AGENT_ORDER, agentVisual, friendlyError } from './lib/labels'
+import { applyTheme, getStoredTheme, resolveTheme, type ThemeMode } from './lib/theme'
+import RelayPage from './pages/RelayPage'
+import NotebookPage, { type NotebookTab } from './pages/NotebookPage'
+import ToolsPage from './pages/ToolsPage'
 import SettingsPage from './pages/SettingsPage'
 import OnboardingWizard from './components/OnboardingWizard'
+import QuickRelayPopup from './components/QuickRelayPopup'
 
-type Page = 'conversations' | 'workspace' | 'agents' | 'settings'
-
-const PRIMARY_NAV: Array<{ id: Page; label: string; icon: string }> = [
-  { id: 'conversations', label: '会话', icon: '💬' },
-  { id: 'workspace', label: '项目记忆', icon: '📂' },
-  { id: 'agents', label: 'Agent 接入', icon: '⚡' }
-]
+type Page = 'relay' | 'notebook' | 'tools' | 'settings'
 
 const ACTIVE_PROJECT_KEY = 'cas.activeProject'
 
+function BrandMark(): React.ReactElement {
+  return (
+    <svg viewBox="0 0 28 28" className="h-7 w-7 shrink-0" aria-hidden="true">
+      <rect width="28" height="28" rx="8" fill="var(--accent)" />
+      <path
+        d="M8.5 14a5.5 5.5 0 0 1 9.2-4.1l1.8 1.6M19.5 14a5.5 5.5 0 0 1-9.2 4.1l-1.8-1.6"
+        stroke="var(--accent-ink)"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+      />
+      <circle cx="9.2" cy="14" r="1.4" fill="var(--accent-ink)" />
+      <circle cx="18.8" cy="14" r="1.4" fill="var(--accent-ink)" />
+    </svg>
+  )
+}
+
 export default function App(): React.ReactElement {
-  const [page, setPage] = useState<Page>('conversations')
-  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('overview')
+  if (window.location.hash === '#quick-relay') {
+    return <QuickRelayPopup />
+  }
+  return <MainApp />
+}
+
+function MainApp(): React.ReactElement {
+  const [page, setPage] = useState<Page>('relay')
+  const [notebookTab, setNotebookTab] = useState<NotebookTab>('notes')
   const [projects, setProjects] = useState<ProjectRow[]>([])
   const [activeId, setActiveId] = useState<string | null>(() =>
     localStorage.getItem(ACTIVE_PROJECT_KEY)
   )
+  const [connectedCount, setConnectedCount] = useState(0)
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => getStoredTheme())
+  const [relayMenuOpen, setRelayMenuOpen] = useState(false)
+  const [relayBusy, setRelayBusy] = useState(false)
+  const [toast, setToast] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const relayBtnRef = useRef<HTMLDivElement | null>(null)
+
+  const showToast = useCallback((msg: string): void => {
+    setToast(msg)
+    if (toastTimer.current) clearTimeout(toastTimer.current)
+    toastTimer.current = setTimeout(() => setToast(null), 2600)
+  }, [])
+
+  // Apply stored theme immediately and sync with main-process prefs
+  useEffect(() => {
+    applyTheme(themeMode)
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)')
+    const onChange = (): void => {
+      if (themeMode === 'system') applyTheme('system')
+    }
+    mq?.addEventListener('change', onChange)
+    return () => mq?.removeEventListener('change', onChange)
+  }, [themeMode])
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const p = await api.prefs.get()
+        setThemeMode(p.theme)
+        applyTheme(p.theme)
+      } catch {
+        /* ignore */
+      }
+    })()
+  }, [])
+
+  const refreshAgentsSummary = useCallback(async (): Promise<void> => {
+    try {
+      const s = await api.agents.status()
+      setConnectedCount(s.agents.filter((a) => a.installed && a.mcp.configured).length)
+    } catch {
+      /* ignore */
+    }
+  }, [])
 
   const refreshProjects = useCallback(async (): Promise<void> => {
     try {
@@ -39,14 +118,13 @@ export default function App(): React.ReactElement {
         localStorage.setItem(ACTIVE_PROJECT_KEY, list[0].id)
       }
     } catch (e) {
-      setError(String(e))
+      setError(friendlyError(e))
     }
-    // activeId intentionally not a dependency: refresh uses latest via closure
   }, [activeId])
 
   useEffect(() => {
     let cancelled = false
-    ;(async () => {
+    void (async () => {
       try {
         const list = await api.projects.list()
         if (cancelled) return
@@ -60,7 +138,17 @@ export default function App(): React.ReactElement {
           localStorage.setItem(ACTIVE_PROJECT_KEY, list[0].id)
         }
       } catch (e) {
-        if (!cancelled) setError(String(e))
+        if (!cancelled) setError(friendlyError(e))
+      }
+    })()
+    void (async () => {
+      try {
+        const s = await api.agents.status()
+        if (!cancelled) {
+          setConnectedCount(s.agents.filter((a) => a.installed && a.mcp.configured).length)
+        }
+      } catch {
+        /* ignore */
       }
     })()
     return () => {
@@ -69,13 +157,58 @@ export default function App(): React.ReactElement {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // Close relay popover when clicking outside
+  useEffect(() => {
+    if (!relayMenuOpen) return
+    const onDown = (e: MouseEvent): void => {
+      if (relayBtnRef.current && !relayBtnRef.current.contains(e.target as Node)) {
+        setRelayMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [relayMenuOpen])
+
   const active = projects.find((p) => p.id === activeId) ?? null
   const selectProject = (id: string): void => {
+    if (!id) {
+      setActiveId(null)
+      localStorage.removeItem(ACTIVE_PROJECT_KEY)
+      return
+    }
     setActiveId(id)
     localStorage.setItem(ACTIVE_PROJECT_KEY, id)
   }
 
-  // First-run onboarding: no projects yet, not dismissed before, not in E2E
+  const toggleTheme = async (): Promise<void> => {
+    const resolved = resolveTheme(themeMode)
+    const next: ThemeMode = resolved === 'dark' ? 'light' : 'dark'
+    setThemeMode(next)
+    applyTheme(next)
+    try {
+      await api.prefs.save({ theme: next })
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const copyQuickRelay = async (targetId: string): Promise<void> => {
+    setRelayBusy(true)
+    setRelayMenuOpen(false)
+    try {
+      const res = await api.conv.quickRelay({
+        projectId: active?.id,
+        targetAgent: targetId
+      })
+      await navigator.clipboard?.writeText(res.markdown)
+      showToast(`已复制给 ${agentVisual(targetId).label}，直接粘贴即可接着聊。`)
+    } catch (e) {
+      showToast(friendlyError(e))
+    } finally {
+      setRelayBusy(false)
+    }
+  }
+
   const showOnboarding =
     projects.length === 0 && !localStorage.getItem('cas.onboardingDone') && !api.appInfo.isE2E
   if (showOnboarding) {
@@ -83,70 +216,90 @@ export default function App(): React.ReactElement {
       <OnboardingWizard
         onDone={() => {
           localStorage.setItem('cas.onboardingDone', '1')
-          refreshProjects()
-          setPage('conversations')
+          void refreshProjects()
+          void refreshAgentsSummary()
+          setPage('relay')
         }}
       />
     )
   }
 
+  const isDark = resolveTheme(themeMode) === 'dark'
+
+  const primaryNav: Array<{ id: Page; label: string; Icon: typeof MessageSquareText }> = [
+    { id: 'relay', label: '接力台', Icon: MessageSquareText },
+    { id: 'notebook', label: '项目笔记', Icon: BookOpen },
+    { id: 'tools', label: '我的工具', Icon: Plug }
+  ]
+
   return (
-    <div className="flex h-full">
-      <aside className="flex w-52 shrink-0 flex-col border-r border-neutral-800 bg-neutral-900/60">
-        <div className="border-b border-neutral-800 px-4 py-4">
-          <div className="text-sm font-semibold tracking-wide">Cross-Agent Sync</div>
-          <div className="mt-0.5 text-xs text-neutral-500">共享工作空间</div>
+    <div className="flex h-full bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      {/* Left Rail */}
+      <aside className="flex w-[212px] shrink-0 flex-col border-r border-[var(--border)] bg-[var(--bg-sidebar)]">
+        <div className="flex items-center gap-2.5 px-4 py-4">
+          <BrandMark />
+          <div className="min-w-0">
+            <div className="truncate text-[13px] font-semibold leading-tight text-[var(--text-primary)]">
+              Cross-Agent Sync
+            </div>
+            <div className="text-[11px] text-[var(--text-muted)]">AI 接力助手</div>
+          </div>
         </div>
-        <nav className="flex-1 p-2">
-          {PRIMARY_NAV.map((n) => (
-            <button
-              key={n.id}
-              onClick={() => setPage(n.id)}
-              className={`mb-1 flex w-full items-center gap-2 rounded px-3 py-2 text-left text-sm ${
-                page === n.id
-                  ? 'bg-neutral-800 text-white'
-                  : 'text-neutral-400 hover:bg-neutral-800/50 hover:text-neutral-200'
-              }`}
-            >
-              <span className="w-4 text-center opacity-70">{n.icon}</span>
-              {n.label}
-            </button>
-          ))}
+
+        <nav className="flex-1 space-y-1 px-2.5 pt-2">
+          {primaryNav.map(({ id, label, Icon }) => {
+            const activeNav = page === id
+            return (
+              <button
+                key={id}
+                onClick={() => setPage(id)}
+                className={`flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-[13.5px] transition-colors ${
+                  activeNav
+                    ? 'bg-[var(--bg-surface)] font-semibold text-[var(--text-primary)] shadow-xs'
+                    : 'font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Icon
+                  className={`h-4 w-4 shrink-0 ${
+                    activeNav ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+                  }`}
+                />
+                {label}
+              </button>
+            )
+          })}
         </nav>
-        <div className="border-t border-neutral-800/80 px-2 pt-2">
+
+        <div className="border-t border-[var(--border)] p-2.5">
           <button
             onClick={() => setPage('settings')}
-            className={`mb-2 flex w-full items-center gap-2 rounded px-3 py-2 text-left text-sm ${
+            className={`flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] transition-colors ${
               page === 'settings'
-                ? 'bg-neutral-800 text-white'
-                : 'text-neutral-400 hover:bg-neutral-800/50 hover:text-neutral-200'
+                ? 'bg-[var(--bg-surface)] font-semibold text-[var(--text-primary)] shadow-xs'
+                : 'font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
             }`}
           >
-            <span className="w-4 text-center opacity-70">⚙</span>
+            <Settings
+              className={`h-4 w-4 shrink-0 ${
+                page === 'settings' ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+              }`}
+            />
             设置
           </button>
         </div>
-        <div className="border-t border-neutral-800 px-3 py-3 text-xs text-neutral-500">
-          <div className="mb-1.5 flex items-center justify-between">
-            <span className="text-[11px] font-medium text-neutral-400">当前项目</span>
-            <button
-              onClick={() => {
-                setWorkspaceTab('projects')
-                setPage('workspace')
-              }}
-              title="新建 / 管理项目"
-              className="rounded px-1.5 py-0.5 text-xs text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
-            >
-              ＋
-            </button>
-          </div>
-          {projects.length > 0 ? (
-            <>
+      </aside>
+
+      {/* Main Column */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Top Bar */}
+        <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[var(--border)] bg-[var(--bg-surface)] px-6">
+          <div className="flex min-w-0 items-center gap-2">
+            {projects.length > 0 && (
               <select
                 aria-label="当前项目"
                 value={activeId ?? ''}
                 onChange={(e) => selectProject(e.target.value)}
-                className="w-full rounded border border-neutral-700 bg-neutral-900 px-2 py-1.5 text-xs text-neutral-200 outline-none focus:border-neutral-500"
+                className="max-w-[240px] cursor-pointer rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
               >
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -154,51 +307,130 @@ export default function App(): React.ReactElement {
                   </option>
                 ))}
               </select>
-              {active && (
-                <div
-                  className="mt-1.5 truncate text-[11px] text-neutral-500"
-                  title={active.rootPath}
-                >
-                  {active.rootPath}
-                </div>
-              )}
-            </>
-          ) : (
+            )}
             <button
               onClick={() => {
-                setWorkspaceTab('projects')
-                setPage('workspace')
+                setNotebookTab('folders')
+                setPage('notebook')
               }}
-              className="w-full rounded border border-dashed border-neutral-700 px-2 py-1.5 text-left text-xs text-neutral-400 hover:border-neutral-500 hover:text-neutral-200"
+              className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             >
-              ＋ 导入本地项目
+              <FolderPlus className="h-3.5 w-3.5" />
+              添加文件夹
             </button>
-          )}
-        </div>
-      </aside>
-
-      <main className="flex-1 overflow-auto">
-        {error && (
-          <div className="m-4 rounded border border-red-800 bg-red-950/50 px-4 py-2 text-sm text-red-300">
-            {error}
           </div>
-        )}
-        {page === 'conversations' && <ConversationsPage active={active} projects={projects} />}
-        {page === 'workspace' && (
-          <WorkspacePage
-            active={active}
-            projects={projects}
-            activeId={activeId}
-            tab={workspaceTab}
-            onTabChange={setWorkspaceTab}
-            onChanged={refreshProjects}
-            onSelect={selectProject}
-            goAgents={() => setPage('agents')}
-          />
-        )}
-        {page === 'agents' && <AgentsPage active={active} />}
-        {page === 'settings' && <SettingsPage />}
-      </main>
+
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              onClick={() => setPage('tools')}
+              className="flex cursor-pointer items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs text-[var(--text-secondary)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            >
+              <span
+                className="h-2 w-2 rounded-full"
+                style={{
+                  backgroundColor: connectedCount > 0 ? 'var(--success)' : 'var(--border-strong)'
+                }}
+              />
+              <span className="tabular-nums">
+                {connectedCount > 0 ? `${connectedCount} 个工具已连上` : '还没连上工具'}
+              </span>
+            </button>
+
+            <button
+              onClick={() => void toggleTheme()}
+              aria-label={isDark ? '切换到浅色' : '切换到深色'}
+              title={isDark ? '切换到浅色纸白' : '切换到深色夜间'}
+              className="cursor-pointer rounded-lg border border-[var(--border)] bg-[var(--bg-canvas)] p-2 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            >
+              {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+            </button>
+
+            <div className="relative" ref={relayBtnRef}>
+              <button
+                onClick={() => setRelayMenuOpen((v) => !v)}
+                disabled={relayBusy}
+                className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 py-2 text-xs font-medium text-[var(--accent-ink)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                换个 AI 接着聊
+              </button>
+
+              {relayMenuOpen && (
+                <div
+                  className="cas-pop-enter absolute right-0 top-full z-30 mt-2 w-56 rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)] p-1.5"
+                  style={{ boxShadow: 'var(--shadow-pop)' }}
+                >
+                  <div className="px-3 py-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+                    {active ? `带走「${active.name}」进度到：` : '带走最近聊天进度到：'}
+                  </div>
+                  {AGENT_ORDER.map((id) => {
+                    const v = agentVisual(id)
+                    return (
+                      <button
+                        key={id}
+                        onClick={() => void copyQuickRelay(id)}
+                        className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-left text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-subtle)]"
+                      >
+                        <span className="flex items-center gap-2">
+                          <span
+                            className="h-2 w-2 rounded-full"
+                            style={{ backgroundColor: v.dot }}
+                          />
+                          复制给 {v.label}
+                        </span>
+                        <ArrowRight className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* Page body */}
+        <main className="min-h-0 flex-1 overflow-auto bg-[var(--bg-canvas)]">
+          {error && (
+            <div className="mx-8 mt-4 rounded-xl bg-[var(--danger-soft)] px-4 py-2.5 text-xs text-[var(--danger)]">
+              {error}
+            </div>
+          )}
+          {page === 'relay' && (
+            <RelayPage active={active} projects={projects} onToast={showToast} />
+          )}
+          {page === 'notebook' && (
+            <NotebookPage
+              active={active}
+              projects={projects}
+              activeId={activeId}
+              tab={notebookTab}
+              onTabChange={setNotebookTab}
+              onChanged={() => void refreshProjects()}
+              onSelect={selectProject}
+              onToast={showToast}
+            />
+          )}
+          {page === 'tools' && (
+            <ToolsPage
+              active={active}
+              onStatusChanged={() => void refreshAgentsSummary()}
+              onToast={showToast}
+            />
+          )}
+          {page === 'settings' && <SettingsPage onThemeChange={setThemeMode} onToast={showToast} />}
+        </main>
+      </div>
+
+      {/* Gentle Toast */}
+      {toast && (
+        <div
+          className="cas-toast-enter fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs font-medium text-[var(--text-primary)]"
+          style={{ boxShadow: 'var(--shadow-pop)' }}
+        >
+          <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+          <span>{toast}</span>
+        </div>
+      )}
     </div>
   )
 }

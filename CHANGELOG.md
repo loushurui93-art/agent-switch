@@ -3,6 +3,26 @@
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.5.0] - 2026-12-29
+
+### Added
+- **Smart Work Briefing & Passive Fallback Relay (Sprint 1)**:
+  - New `get_work_briefing` MCP tool (15th tool) and desktop `conv:briefing` / `conv:quickRelay` APIs returning project overview, development state, live Git status, active tasks, key decisions, recent conversation pointers, and either the latest handoff or an automatic **passive fallback snapshot** from recent chat turns + uncommitted changes.
+  - Database migration `0005_sprint1_rich_handoff.sql` extending `handoffs` with `git_branch`, `git_head_sha`, `dirty_files_json`, `open_questions_json`, `verification_status`, and `source_conversation_id`.
+  - Upgraded `create_handoff` to auto-attach live Git snapshot and latest project conversation via `createRichHandoff`.
+- **System Tray & Global Quick-Relay Popup**:
+  - Persistent `app-prefs.json` storing `theme`, `minimizeToTray`, and `quickRelayShortcut` (defaults to `Alt+Shift+C`).
+  - System tray icon with close-to-tray support and a frameless always-on-top Quick-Relay popup (`#quick-relay`) to copy project progress for any target AI in one click (OS integrations stay disabled under `CAS_E2E_DIR`).
+- **One-Click Connect All Tools**: Added `agents:connectAll` so users can connect every detected AI tool at once.
+- **Decisions UI**: Added plain-language `定下的决定` creation and list inside `项目笔记`.
+
+### Changed
+- **Warm Paper-White Zero-Jargon UI Overhaul**:
+  - Redesigned the entire desktop renderer in a warm paper-white aesthetic (`#FAF9F7` / `#F2F0EB` / `#FFFFFF` / `#0F766E`) with a 1-click Dark theme toggle and `lucide-react` SVG icons throughout (replacing emoji glyphs).
+  - Simplified navigation to 3 primary views (`接力台`, `项目笔记`, `我的工具`) plus bottom `设置`, a persistent top-bar project switcher, and a prominent `换个 AI 接着聊` primary action button.
+  - Removed technical jargon from visible UI copy and replaced the onboarding flow with a concise 2-step wizard.
+  - Trimmed generated `AGENTS.md` protocol to a compact (< 2 KB) instruction set pointing agents to `get_work_briefing` and `create_handoff`.
+
 ## [0.4.1] - 2026-12-13
 
 ### Changed

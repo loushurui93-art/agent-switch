@@ -4,7 +4,13 @@
  */
 
 import type { IpcResult } from '@cross-agent-sync/shared'
-import type { ContextDoc, ProjectRow, TaskRow } from '@cross-agent-sync/core'
+import type {
+  ContextDoc,
+  DecisionRow,
+  ProjectRow,
+  TaskRow,
+  WorkBriefing
+} from '@cross-agent-sync/core'
 
 export class ApiError extends Error {
   code: string
@@ -74,7 +80,21 @@ export const api = {
     applyMcp: (agentId: string, expectedHash: string, projectId?: string) =>
       call<{ target: string; backupPath: string | null }>(
         A.agents.applyMcp(agentId, expectedHash, projectId)
-      )
+      ),
+    connectAll: (projectId?: string) => call<ConnectAllResultItem[]>(A.agents.connectAll(projectId))
+  },
+  decisions: {
+    list: (projectId: string) => call<DecisionRow[]>(A.decisions.list(projectId)),
+    create: (input: { projectId: string; title: string; summary?: string }) =>
+      call<DecisionRow>(A.decisions.create(input))
+  },
+  prefs: {
+    get: () => call<AppPrefs>(A.prefs.get()),
+    save: (patch: Partial<AppPrefs>) => call<AppPrefs>(A.prefs.save(patch))
+  },
+  window: {
+    hideQuickRelay: () => call<boolean>(A.window.hideQuickRelay()),
+    showMain: () => call<boolean>(A.window.showMain())
   },
   conv: {
     import: (
@@ -127,6 +147,9 @@ export const api = {
     }) => call<ResumePackResult>(A.conv.buildResumePack(opts)),
     createHandoff: (opts: { conversationId: string; projectId: string; toAgent?: string }) =>
       call<HandoffRow>(A.conv.createHandoff(opts)),
+    briefing: (projectId: string) => call<WorkBriefing>(A.conv.briefing(projectId)),
+    quickRelay: (opts: { projectId?: string; conversationId?: string; targetAgent?: string }) =>
+      call<QuickRelayResult>(A.conv.quickRelay(opts)),
     messages: (conversationId: string) => call<MessageRow[]>(A.conv.messages(conversationId)),
     search: (q: { query: string; projectId?: string; agentId?: string; sinceDays?: number }) =>
       call<SearchHit[]>(A.conv.search(q)),
@@ -265,6 +288,27 @@ export interface WritePlan {
   next: string
   backupPath: string | null
   preview: { added: number; removed: number }
+}
+
+export interface AppPrefs {
+  theme: 'light' | 'dark' | 'system'
+  minimizeToTray: boolean
+  quickRelayShortcut: string
+}
+
+export interface ConnectAllResultItem {
+  id: string
+  displayName: string
+  installed: boolean
+  connected: boolean
+  error?: string
+}
+
+export interface QuickRelayResult {
+  markdown: string
+  title: string
+  sourceLabel: string
+  charCount: number
 }
 
 export interface AgentsStatus {

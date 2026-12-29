@@ -113,6 +113,7 @@ describe('zcode adapter', () => {
     const f = a.rulesFile(root)
     expect(f.path).toBe(join(root, 'AGENTS.md'))
     expect(f.content).toContain('cross-agent-sync')
-    expect(f.content).toContain('list_recent_conversations')
+    expect(f.content).toContain('get_work_briefing')
+    expect(f.content).toContain('create_handoff')
   })
 })

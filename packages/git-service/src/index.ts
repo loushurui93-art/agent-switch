@@ -23,6 +23,7 @@ function git(root: string, args: string[], timeoutMs = 5000): Promise<string> {
 export interface RepoStatus {
   isRepo: boolean
   branch: string | null
+  headSha: string | null
   clean: boolean
   changedFiles: string[]
   recentCommits: Array<{ hash: string; author: string; date: string; subject: string }>
@@ -39,10 +40,18 @@ export async function isRepo(root: string): Promise<boolean> {
 
 export async function repoStatus(root: string): Promise<RepoStatus> {
   if (!(await isRepo(root))) {
-    return { isRepo: false, branch: null, clean: true, changedFiles: [], recentCommits: [] }
+    return {
+      isRepo: false,
+      branch: null,
+      headSha: null,
+      clean: true,
+      changedFiles: [],
+      recentCommits: []
+    }
   }
-  const [branch, porcelain, log] = await Promise.all([
+  const [branch, headSha, porcelain, log] = await Promise.all([
     git(root, ['branch', '--show-current']).catch(() => ''),
+    git(root, ['rev-parse', '--short', 'HEAD']).catch(() => ''),
     git(root, ['status', '--porcelain']),
     git(root, ['log', '-n', '5', '--pretty=format:%h|%an|%ad|%s', '--date=iso']).catch(() => '')
   ])
@@ -61,6 +70,7 @@ export async function repoStatus(root: string): Promise<RepoStatus> {
   return {
     isRepo: true,
     branch: branch.trim() || null,
+    headSha: headSha.trim() || null,
     clean: changedFiles.length === 0,
     changedFiles,
     recentCommits

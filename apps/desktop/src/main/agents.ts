@@ -143,6 +143,64 @@ export function applyMcp(agentId: AgentKind, expectedHash: string, projectId?: s
   return res
 }
 
+export interface ConnectAllResultItem {
+  id: AgentKind
+  displayName: string
+  installed: boolean
+  connected: boolean
+  error?: string
+}
+
+/**
+ * One-click connect for every installed agent: writes the global MCP config
+ * (backing up any existing file first), and optionally writes project rules
+ * (`AGENTS.md` + `CLAUDE.md`) when `projectId` is provided.
+ */
+export function connectAllDetectedAgents(projectId?: string): ConnectAllResultItem[] {
+  const results: ConnectAllResultItem[] = []
+  const rootPath = projectId ? core.getProject(db(), projectId).rootPath : ''
+  let sharedRulesDone = false
+
+  for (const [id, adapter] of Object.entries(adapters) as Array<[AgentKind, AgentAdapter]>) {
+    const installed = adapter.detectInstallation()
+    if (!installed) {
+      results.push({ id, displayName: adapter.displayName, installed: false, connected: false })
+      continue
+    }
+    try {
+      const mcpPlan = adapter.planMcpConfig(rootPath, mcpConfigFor(id))
+      const mcpRes = applyWrite(mcpPlan)
+      if (projectId && rootPath) {
+        if (!sharedRulesDone) {
+          applyWrite(planRules(projectId))
+          sharedRulesDone = true
+        }
+        if (id === 'claude-code') {
+          applyWrite(planRules(projectId, 'claude-code'))
+        }
+      }
+      core.logAudit(db(), {
+        projectId: projectId ?? undefined,
+        actorType: 'user',
+        action: 'agent.mcpConfigured',
+        targetType: 'file',
+        targetId: mcpPlan.target,
+        details: { agent: id, scope: 'global', mode: 'connectAll', backup: mcpRes.backupPath }
+      })
+      results.push({ id, displayName: adapter.displayName, installed: true, connected: true })
+    } catch (e) {
+      results.push({
+        id,
+        displayName: adapter.displayName,
+        installed: true,
+        connected: false,
+        error: e instanceof Error ? e.message : String(e)
+      })
+    }
+  }
+  return results
+}
+
 function hash(s: string): string {
   return createHash('sha256').update(s).digest('hex')
 }

@@ -15,6 +15,8 @@ import {
   createTask,
   updateTask,
   listTasks,
+  createRichHandoff,
+  buildWorkBriefing,
   resolveWithin,
   APP_DIR_NAME
 } from '../src'
@@ -168,6 +170,98 @@ describe('tasks', () => {
         status: 'banana'
       })
     ).toThrow(/invalid status/)
+  })
+})
+
+describe('rich handoff & work briefing', () => {
+  it('createRichHandoff records explicit fields and latest source conversation', async () => {
+    const id = createProject(db, { name: 'demo', rootPath: root }).id
+    db.run(
+      'INSERT INTO conversations (id, project_id, agent_id, title, started_at, updated_at, imported_at) ' +
+        "VALUES ('conv_1', ?, 'codex', 'Auth refactor', '2026-12-20T10:00:00.000Z', '2026-12-20T10:05:00.000Z', '2026-12-20T10:05:00.000Z')",
+      [id]
+    )
+
+    const h = await createRichHandoff(db, {
+      projectId: id,
+      fromAgent: 'codex',
+      toAgent: 'zcode',
+      summary: 'Refactored login flow',
+      completedTasks: ['token refresh'],
+      nextSteps: ['add e2e test'],
+      openQuestions: ['Keep cookie fallback?'],
+      verificationStatus: 'unit tests passed',
+      focusFiles: ['src/auth.ts'],
+      gitBranch: 'feat/auth',
+      gitHeadSha: 'abc1234',
+      dirtyFiles: ['src/auth.ts']
+    })
+
+    expect(h.gitBranch).toBe('feat/auth')
+    expect(h.gitHeadSha).toBe('abc1234')
+    expect(JSON.parse(h.dirtyFilesJson ?? '[]')).toEqual(['src/auth.ts'])
+    expect(JSON.parse(h.openQuestionsJson ?? '[]')).toEqual(['Keep cookie fallback?'])
+    expect(h.verificationStatus).toBe('unit tests passed')
+    expect(h.sourceConversationId).toBe('conv_1')
+  })
+
+  it('buildWorkBriefing emits passive fallback when no handoff exists or chat is newer', async () => {
+    const id = createProject(db, { name: 'demo', rootPath: root }).id
+    db.run(
+      'INSERT INTO conversations (id, project_id, agent_id, title, started_at, updated_at, imported_at) ' +
+        "VALUES ('conv_late', ?, 'antigravity', 'UI polish', '2026-12-29T10:00:00.000Z', '2026-12-29T12:00:00.000Z', '2026-12-29T12:00:00.000Z')",
+      [id]
+    )
+    db.run(
+      'INSERT INTO messages (id, conversation_id, role, content, sequence, timestamp) ' +
+        "VALUES ('m1', 'conv_late', 'user', 'Make the sidebar simpler', 0, '2026-12-29T11:59:00.000Z')"
+    )
+    db.run(
+      'INSERT INTO messages (id, conversation_id, role, content, sequence, timestamp) ' +
+        "VALUES ('m2', 'conv_late', 'assistant', 'Done! Reduced sidebar to 3 items.', 1, '2026-12-29T12:00:00.000Z')"
+    )
+
+    const b1 = await buildWorkBriefing(db, {
+      projectId: id,
+      gitStatus: {
+        isRepo: true,
+        branch: 'main',
+        headSha: 'deadbeef',
+        clean: false,
+        changedFiles: ['src/App.tsx'],
+        recentCommits: []
+      }
+    })
+    expect(b1.handoff).toBeNull()
+    expect(b1.fallbackHandoff?.reason).toBe('no_handoff')
+    expect(b1.fallbackHandoff?.sourceAgentId).toBe('antigravity')
+    expect(b1.fallbackHandoff?.recentExcerpts).toHaveLength(2)
+    expect(b1.briefingMarkdown).toContain('自动接力快照')
+    expect(b1.briefingMarkdown).toContain('search_conversations / get_conversation')
+
+    // Adding an explicit handoff dated earlier than the latest chat triggers conversation_newer
+    await createRichHandoff(db, {
+      projectId: id,
+      fromAgent: 'codex',
+      summary: 'Old handoff',
+      gitBranch: 'main',
+      gitHeadSha: 'deadbeef',
+      dirtyFiles: []
+    })
+    db.run("UPDATE handoffs SET created_at = '2026-12-29T08:00:00.000Z' WHERE project_id = ?", [id])
+    const b2 = await buildWorkBriefing(db, {
+      projectId: id,
+      gitStatus: {
+        isRepo: true,
+        branch: 'main',
+        headSha: 'deadbeef',
+        clean: true,
+        changedFiles: [],
+        recentCommits: []
+      }
+    })
+    expect(b2.fallbackHandoff?.reason).toBe('conversation_newer')
+    expect(b2.briefingMarkdown).toContain('较早的正式交接摘要')
   })
 })
 

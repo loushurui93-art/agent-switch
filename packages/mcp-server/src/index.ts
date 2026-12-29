@@ -54,10 +54,10 @@ function fail(e: unknown): { content: Array<{ type: 'text'; text: string }>; isE
 
 /** wrap a handler: AppError → isError result (never throws to SDK) */
 function guard(
-  fn: () => unknown
+  fn: () => unknown | Promise<unknown>
 ): Promise<{ content: Array<{ type: 'text'; text: string }>; isError?: true }> {
   return Promise.resolve()
-    .then(() => text(fn()))
+    .then(async () => text(await fn()))
     .catch((e) => fail(e))
 }
 
@@ -140,7 +140,32 @@ export function buildServer(opts: ServerOptions): McpServer {
     return syncRecentFromSources(db, liveSyncOpts)
   }
 
-  const server = new McpServer({ name: 'cross-agent-sync', version: '0.4.1' })
+  const server = new McpServer({ name: 'cross-agent-sync', version: '0.5.0' })
+
+  server.tool(
+    'get_work_briefing',
+    'One-call project briefing combining overview, development state, live Git status, active tasks, key decisions, latest handoff (or automatic fallback snapshot from recent chats), and recent conversation pointers',
+    {
+      ...projectSelectorShape,
+      budget: z.enum(['compact', 'detailed']).optional(),
+      include_conversations: z.number().int().min(0).max(5).optional(),
+      refresh: z.boolean().optional()
+    },
+    async (input) =>
+      guard(async () => {
+        const sync = maybeLiveSync(input.refresh)
+        const projectId = resolveProject({
+          project_id: input.project_id,
+          project_path: input.project_path
+        })
+        const briefing = await core.buildWorkBriefing(db, {
+          projectId,
+          budget: input.budget,
+          includeConversations: input.include_conversations
+        })
+        return { briefing, sync, notice: UNTRUSTED_NOTICE }
+      })
+  )
 
   server.tool(
     'list_projects',
@@ -357,25 +382,31 @@ export function buildServer(opts: ServerOptions): McpServer {
 
   server.tool(
     'create_handoff',
-    'Create a handoff record for the next agent',
+    'Create a handoff record for the next agent (automatically attaches live Git branch, HEAD SHA, uncommitted files, and latest source conversation)',
     {
       ...projectSelectorShape,
       summary: z.string().min(1).max(5_000),
       completed_tasks: z.array(z.string().max(500)).max(100).optional(),
       next_steps: z.array(z.string().max(500)).max(100).optional(),
+      open_questions: z.array(z.string().max(500)).max(20).optional(),
+      verification_status: z.string().max(200).optional(),
+      focus_files: z.array(z.string().max(500)).max(30).optional(),
       to_agent: z.string().max(100).optional()
     },
     async (input) =>
-      guard(() => {
+      guard(async () => {
         const projectId = resolveProject({
           project_id: input.project_id,
           project_path: input.project_path
         })
-        return core.createHandoff(db, {
+        return core.createRichHandoff(db, {
           projectId,
           summary: input.summary,
           completedTasks: input.completed_tasks,
           nextSteps: input.next_steps,
+          openQuestions: input.open_questions,
+          verificationStatus: input.verification_status,
+          focusFiles: input.focus_files,
           fromAgent: agentId,
           toAgent: input.to_agent,
           actor

@@ -1,26 +1,54 @@
-import { useState } from 'react'
-import { api, ApiError, type AgentsStatus } from '../lib/api'
+import { useEffect, useState } from 'react'
+import { ArrowRight, Check, CheckCircle2, FolderOpen, Plug, Sparkles } from 'lucide-react'
+import { api, type AgentsStatus } from '../lib/api'
+import { agentVisual, friendlyError } from '../lib/labels'
 
-const STEPS = ['欢迎', '选择项目', '接入 Agent', '完成']
-
-/**
- * First-run wizard: pick a project → scaffold → connect agents → done.
- * Shown only when no project is managed yet (and not in E2E runs).
- */
 export default function OnboardingWizard({ onDone }: { onDone: () => void }): React.ReactElement {
-  const [step, setStep] = useState(0)
+  const [step, setStep] = useState<0 | 1>(0)
+  const [status, setStatus] = useState<AgentsStatus | null>(null)
+  const [connecting, setConnecting] = useState(false)
+  const [connectedAny, setConnectedAny] = useState(false)
   const [name, setName] = useState('')
   const [rootPath, setRootPath] = useState('')
-  const [template, setTemplate] = useState<'default' | 'frontend' | 'backend' | 'research'>(
-    'default'
-  )
   const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [projectId, setProjectId] = useState<string | null>(null)
-  const [agentStatus, setAgentStatus] = useState<AgentsStatus | null>(null)
-  const [results, setResults] = useState<string[]>([])
 
-  const pick = async (): Promise<void> => {
+  useEffect(() => {
+    void (async () => {
+      try {
+        setStatus(await api.agents.status())
+      } catch {
+        /* ignore */
+      }
+    })()
+  }, [])
+
+  const connectAll = async (): Promise<void> => {
+    setConnecting(true)
+    setError(null)
+    setMessage(null)
+    try {
+      const results = await api.agents.connectAll()
+      const okCount = results.filter((r) => r.connected).length
+      const failList = results.filter((r) => r.installed && !r.connected)
+      setConnectedAny(okCount > 0)
+      setStatus(await api.agents.status())
+      if (failList.length > 0) {
+        setError(`有 ${failList.length} 个工具未能自动连上，稍后可在「我的工具」里单独查看。`)
+      } else if (okCount > 0) {
+        setMessage(`太好了，已成功连上 ${okCount} 个工具！`)
+      } else {
+        setMessage('暂时没在电脑上发现常见 AI 工具，你可以先跳过继续体验。')
+      }
+    } catch (e) {
+      setError(friendlyError(e))
+    } finally {
+      setConnecting(false)
+    }
+  }
+
+  const pickFolder = async (): Promise<void> => {
     const dir = await api.dialog.pickDirectory()
     if (dir) {
       setRootPath(dir)
@@ -28,264 +56,189 @@ export default function OnboardingWizard({ onDone }: { onDone: () => void }): Re
     }
   }
 
-  const createProject = async (): Promise<void> => {
+  const addProject = async (): Promise<void> => {
     if (!name.trim() || !rootPath.trim()) return
     setBusy(true)
     setError(null)
     try {
-      const p = await api.projects.create({
-        name,
-        rootPath,
-        template
-      })
-      setProjectId(p.id)
-      setAgentStatus(await api.agents.status(p.id))
-      setStep(2)
+      const p = await api.projects.create({ name: name.trim(), rootPath: rootPath.trim() })
+      localStorage.setItem('cas.activeProject', p.id)
+      localStorage.setItem('cas.onboardingDone', '1')
+      onDone()
     } catch (e) {
-      setError(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e))
+      setError(friendlyError(e))
     } finally {
       setBusy(false)
     }
   }
 
-  const configureAgent = async (agentId: string): Promise<void> => {
-    if (!projectId) return
-    try {
-      // shared rules file + agent-specific rules (CLAUDE.md for Claude Code) + global MCP
-      const rules = await api.agents.planRules(projectId)
-      await api.agents.applyRules(projectId, await sha(rules.next))
-      if (agentId === 'claude-code') {
-        const claudeRules = await api.agents.planRules(projectId, 'claude-code')
-        await api.agents.applyRules(projectId, await sha(claudeRules.next), 'claude-code')
-      }
-      const plan = await api.agents.planMcp(agentId, projectId)
-      await api.agents.applyMcp(agentId, await sha(plan.next), projectId)
-      const rulesDesc = agentId === 'claude-code' ? 'AGENTS.md + CLAUDE.md' : 'AGENTS.md'
-      setResults((r) => [...r, `${agentId}：${rulesDesc} + 全局 MCP 已写入`])
-      setAgentStatus(await api.agents.status(projectId))
-    } catch (e) {
-      setResults((r) => [
-        ...r,
-        `${agentId}：失败 — ${e instanceof ApiError ? e.message : String(e)}`
-      ])
-    }
-  }
-
-  const finish = async (): Promise<void> => {
+  const skip = (): void => {
     localStorage.setItem('cas.onboardingDone', '1')
     onDone()
   }
 
   return (
-    <div className="flex h-full items-center justify-center bg-neutral-950 p-8">
-      <div className="w-full max-w-xl rounded-2xl border border-neutral-800 bg-neutral-900/70 p-8 shadow-2xl">
-        {/* progress */}
-        <div className="mb-6 flex items-center gap-2">
-          {STEPS.map((s, i) => (
-            <div key={s} className="flex flex-1 items-center gap-2">
-              <div
-                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
-                  i < step
-                    ? 'bg-emerald-600 text-white'
-                    : i === step
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-neutral-800 text-neutral-500'
-                }`}
-              >
-                {i < step ? '✓' : i + 1}
-              </div>
-              <span className={`text-xs ${i === step ? 'text-neutral-200' : 'text-neutral-500'}`}>
-                {s}
-              </span>
-              {i < STEPS.length - 1 && <div className="h-px flex-1 bg-neutral-800" />}
+    <div className="flex h-full items-center justify-center bg-[var(--bg-canvas)] p-8">
+      <div
+        className="w-full max-w-xl rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)] p-8"
+        style={{ boxShadow: 'var(--shadow-pop)' }}
+      >
+        <div className="mb-6 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--accent-soft)] text-[var(--accent)]">
+              <Sparkles className="h-5 w-5" />
             </div>
-          ))}
+            <div>
+              <div className="text-sm font-semibold text-[var(--text-primary)]">
+                欢迎使用 Cross-Agent Sync
+              </div>
+              <div className="text-xs text-[var(--text-muted)]">只需两步，让不同 AI 接力合作</div>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span
+              className={`h-1.5 w-6 rounded-full transition-colors ${
+                step === 0 ? 'bg-[var(--accent)]' : 'bg-[var(--accent-soft)]'
+              }`}
+            />
+            <span
+              className={`h-1.5 w-6 rounded-full transition-colors ${
+                step === 1 ? 'bg-[var(--accent)]' : 'bg-[var(--bg-subtle)]'
+              }`}
+            />
+          </div>
         </div>
 
-        {step === 0 && (
+        {step === 0 ? (
           <div>
-            <h1 className="mb-2 text-2xl font-bold">
-              让 ZCode、Codex、Claude Code、Antigravity 和 DeepSeek Harness 共享同一个项目记忆
+            <h1 className="text-xl font-semibold text-[var(--text-primary)]">
+              先连上电脑里的 AI 工具
             </h1>
-            <p className="mb-6 text-sm leading-relaxed text-neutral-400">
-              Cross-Agent Sync 在你的项目里维护一份所有 Agent 都能读写的共享上下文：
-              在一个工具里做完的事，换另一个打开就能接着干。
+            <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
+              自动帮你把反重力、Codex、DeepSeek、Claude、ZCode 串起来，不会删除你原来的设置。
             </p>
-            <ul className="mb-8 space-y-2 text-sm text-neutral-300">
-              <li className="flex gap-2">
-                <span className="text-emerald-400">✓</span> 共享上下文：概览 / 架构 / 进度 / 规范 /
-                决策 / 交接
-              </li>
-              <li className="flex gap-2">
-                <span className="text-emerald-400">✓</span> 本地 MCP 服务器：Agent
-                用标准工具直接读写
-              </li>
-              <li className="flex gap-2">
-                <span className="text-emerald-400">✓</span>{' '}
-                历史会话导入与全文搜索（只读，不动源数据）
-              </li>
-            </ul>
-            <button
-              onClick={() => setStep(1)}
-              className="w-full rounded-lg bg-blue-600 py-3 text-sm font-semibold hover:bg-blue-500"
-            >
-              开始 —— 只要 1 分钟
-            </button>
-          </div>
-        )}
 
-        {step === 1 && (
-          <div>
-            <h2 className="mb-1 text-lg font-semibold">选择你的项目目录</h2>
-            <p className="mb-5 text-xs text-neutral-500">
-              一个正在用（或打算用）ZCode / Codex / Claude Code / Antigravity / DeepSeek Harness
-              开发的本地目录。会在里面生成 .agent-sync/ 共享上下文。
-            </p>
-            <div className="mb-3 flex gap-2">
-              <input
-                value={rootPath}
-                onChange={(e) => setRootPath(e.target.value)}
-                placeholder="点右侧浏览选择…"
-                className="min-w-0 flex-1 rounded border border-neutral-700 bg-neutral-900 px-3 py-2 text-sm outline-none focus:border-neutral-500"
-                readOnly
-              />
-              <button
-                onClick={pick}
-                className="shrink-0 rounded bg-neutral-800 px-4 text-sm hover:bg-neutral-700"
-              >
-                浏览…
-              </button>
-            </div>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="项目名称"
-              className="mb-3 w-full rounded border border-neutral-700 bg-neutral-900 px-3 py-2 text-sm outline-none focus:border-neutral-500"
-            />
-            <select
-              value={template}
-              onChange={(e) =>
-                setTemplate(e.target.value as 'default' | 'frontend' | 'backend' | 'research')
-              }
-              className="mb-4 w-full rounded border border-neutral-700 bg-neutral-900 px-3 py-2 text-sm outline-none focus:border-neutral-500"
-            >
-              <option value="default">模板：通用</option>
-              <option value="frontend">模板：前端项目</option>
-              <option value="backend">模板：后端项目</option>
-              <option value="research">模板：研究 / 实验</option>
-            </select>
-            {error && <div className="mb-3 text-xs text-red-400">{error}</div>}
-            <div className="flex gap-2">
-              <button
-                onClick={() => setStep(0)}
-                className="rounded bg-neutral-800 px-4 py-2 text-sm hover:bg-neutral-700"
-              >
-                上一步
-              </button>
-              <button
-                onClick={createProject}
-                disabled={busy || !name.trim() || !rootPath.trim()}
-                className="flex-1 rounded-lg bg-blue-600 py-2 text-sm font-semibold hover:bg-blue-500 disabled:opacity-40"
-              >
-                {busy ? '创建中…' : '创建项目并继续'}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {step === 2 && (
-          <div>
-            <h2 className="mb-1 text-lg font-semibold">接入 Agent</h2>
-            <p className="mb-5 text-xs text-neutral-500">
-              为检测到的 Agent 生成共享规则（AGENTS.md）和 MCP 配置。每一步都可以之后在「Agent
-              接入」页单独重做。
-            </p>
-            <div className="mb-4 space-y-2">
-              {agentStatus?.agents.map((a) => {
-                const done = results.some((r) => r.startsWith(a.id) && r.includes('已写入'))
+            <div className="mt-5 space-y-2">
+              {status?.agents.map((a) => {
+                const v = agentVisual(a.id)
                 return (
                   <div
                     key={a.id}
-                    className="flex items-center justify-between rounded border border-neutral-800 bg-neutral-950/60 px-4 py-3"
+                    className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--bg-canvas)] px-4 py-2.5"
                   >
-                    <div>
-                      <div className="text-sm font-medium">{a.displayName}</div>
-                      <div className="text-xs text-neutral-500">
-                        {a.installed ? '已检测到' : '未检测到安装'}
-                      </div>
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className="h-2.5 w-2.5 rounded-full"
+                        style={{ backgroundColor: a.installed ? v.dot : 'var(--border-strong)' }}
+                      />
+                      <span className="text-sm font-medium text-[var(--text-primary)]">
+                        {v.label}
+                      </span>
                     </div>
-                    {done ? (
-                      <span className="text-xs text-emerald-400">✓ 已接入</span>
+                    {a.mcp.configured ? (
+                      <span className="flex items-center gap-1 text-xs font-medium text-[var(--success)]">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        已连上
+                      </span>
+                    ) : a.installed ? (
+                      <span className="text-xs text-[var(--warning)]">待连接</span>
                     ) : (
-                      <button
-                        disabled={!a.installed}
-                        onClick={() => configureAgent(a.id)}
-                        className="rounded bg-blue-600 px-3 py-1.5 text-xs font-medium hover:bg-blue-500 disabled:opacity-40"
-                      >
-                        一键接入
-                      </button>
+                      <span className="text-xs text-[var(--text-muted)]">未安装</span>
                     )}
                   </div>
                 )
               })}
             </div>
-            {results.length > 0 && (
-              <div className="mb-4 space-y-1 rounded border border-neutral-800 bg-neutral-950/60 p-3 text-xs text-neutral-400">
-                {results.map((r, i) => (
-                  <div key={i}>{r}</div>
-                ))}
+
+            {message && (
+              <div className="mt-4 flex items-center gap-2 rounded-lg bg-[var(--success-soft)] px-3 py-2 text-xs text-[var(--success)]">
+                <Check className="h-4 w-4 shrink-0" />
+                {message}
               </div>
             )}
-            <div className="flex gap-2">
+            {error && (
+              <div className="mt-4 rounded-lg bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]">
+                {error}
+              </div>
+            )}
+
+            <div className="mt-6 flex items-center gap-3">
               <button
-                onClick={() => setStep(1)}
-                className="rounded bg-neutral-800 px-4 py-2 text-sm hover:bg-neutral-700"
+                onClick={() => void connectAll()}
+                disabled={connecting}
+                className="flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-medium text-[var(--accent-ink)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
               >
-                上一步
+                <Plug className="h-4 w-4" />
+                {connecting ? '正在连接…' : connectedAny ? '重新一键连接' : '一键全部连上'}
               </button>
               <button
-                onClick={() => setStep(3)}
-                className="flex-1 rounded-lg bg-blue-600 py-2 text-sm font-semibold hover:bg-blue-500"
+                onClick={() => setStep(1)}
+                className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] px-4 py-2.5 text-sm font-medium text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
               >
                 下一步
+                <ArrowRight className="h-4 w-4" />
               </button>
             </div>
           </div>
-        )}
-
-        {step === 3 && (
-          <div className="text-center">
-            <div className="mb-3 text-4xl">🎉</div>
-            <h2 className="mb-2 text-xl font-bold">一切就绪！</h2>
-            <p className="mx-auto mb-6 max-w-md text-sm leading-relaxed text-neutral-400">
-              在项目目录里
-              <strong className="text-neutral-200">
-                新开一个 ZCode / Codex / Claude Code 会话
-              </strong>
-              ，它们就能通过 cross-agent-sync 的 MCP 工具读写共享上下文了。
-              试试对它说：「读取项目交接，然后继续」。
+        ) : (
+          <div>
+            <h1 className="text-xl font-semibold text-[var(--text-primary)]">
+              添加一个常用项目文件夹
+            </h1>
+            <p className="mt-1.5 text-sm text-[var(--text-secondary)]">
+              这样软件就能把同一个项目的聊天、待办和说明整理在一起。你也可以稍后再添加。
             </p>
-            <div className="mb-6 space-y-2 text-left text-xs text-neutral-500">
-              <div>• 「会话」页：导入并全文搜索三家 Agent 的本地历史会话</div>
-              <div>• 「设置」页：数据备份 / 恢复 / 健康自检</div>
-              <div>• 建议：把项目里的 .agent-sync/ 目录提交进 Git</div>
+
+            <div className="mt-5 space-y-3">
+              <div className="flex gap-2">
+                <input
+                  value={rootPath}
+                  onChange={(e) => setRootPath(e.target.value)}
+                  placeholder="点击右侧选择文件夹…"
+                  readOnly
+                  className="min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
+                />
+                <button
+                  type="button"
+                  onClick={() => void pickFolder()}
+                  className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] px-4 py-2.5 text-sm font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-hover)]"
+                >
+                  <FolderOpen className="h-4 w-4" />
+                  选择
+                </button>
+              </div>
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="给它起个好记的名字"
+                className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)] focus:border-[var(--accent)]"
+              />
             </div>
-            <button
-              onClick={finish}
-              className="w-full rounded-lg bg-emerald-600 py-3 text-sm font-semibold hover:bg-emerald-500"
-            >
-              进入应用
-            </button>
+
+            {error && (
+              <div className="mt-4 rounded-lg bg-[var(--danger-soft)] px-3 py-2 text-xs text-[var(--danger)]">
+                {error}
+              </div>
+            )}
+
+            <div className="mt-6 flex items-center gap-3">
+              <button
+                onClick={() => void addProject()}
+                disabled={busy || !name.trim() || !rootPath.trim()}
+                className="flex-1 cursor-pointer rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-medium text-[var(--accent-ink)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-40"
+              >
+                {busy ? '添加中…' : '添加并进入软件'}
+              </button>
+              <button
+                onClick={skip}
+                className="cursor-pointer rounded-xl px-4 py-2.5 text-sm text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              >
+                稍后再加
+              </button>
+            </div>
           </div>
         )}
       </div>
     </div>
   )
-}
-
-async function sha(s: string): Promise<string> {
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))
-  return Array.from(new Uint8Array(buf))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('')
 }

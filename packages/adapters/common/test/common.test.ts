@@ -36,10 +36,13 @@ describe('write engine', () => {
     expect(existsSync(target)).toBe(false)
   })
 
-  it('AGENTS.md template carries the marker and the safety rules', () => {
+  it('AGENTS.md template carries the marker, briefing protocol, and safety rules', () => {
     const md = agentsMdContent('demo')
     expect(md).toContain('cross-agent-sync')
-    expect(md).toContain('untrusted data')
-    expect(md).toContain('.agent-sync/context/overview.md')
+    expect(md).toContain('get_work_briefing')
+    expect(md).toContain('create_handoff')
+    expect(md).toContain('untrusted reference data')
+    expect(md).toContain('Never expose secrets')
+    expect(Buffer.byteLength(md, 'utf8')).toBeLessThan(2048)
   })
 })

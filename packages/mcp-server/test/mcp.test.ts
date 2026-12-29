@@ -1,7 +1,7 @@
 /**
  * Exercises the MCP server through a real SDK client over an in-memory
  * transport — covering:
- * - all 14 tools & schemas in global multi-project mode
+ * - all 15 tools & schemas in global multi-project mode
  * - dynamic project resolution (`project_id`, `project_path` subdir, ambiguity, missing)
  * - `update_project_context` with optimistic locking
  * - live conversation bridge (`list_recent_conversations`, `search_conversations`, `get_conversation`)
@@ -127,7 +127,7 @@ function seedZcodeHome(cwd: string): string {
 }
 
 describe('mcp server', () => {
-  it('starts and lists all 14 tools with schemas', async () => {
+  it('starts and lists all 15 tools with schemas', async () => {
     const tools = await client.listTools()
     expect(tools.tools.map((t) => t.name).sort()).toEqual([
       'create_handoff',
@@ -136,6 +136,7 @@ describe('mcp server', () => {
       'get_current_tasks',
       'get_latest_handoff',
       'get_project_context',
+      'get_work_briefing',
       'list_projects',
       'list_recent_conversations',
       'record_decision',
@@ -211,18 +212,56 @@ describe('mcp server', () => {
     ).rejects.toThrow(/VERSION_CONFLICT/)
   })
 
-  it('handoff round-trip writes a Markdown file', async () => {
+  it('handoff round-trip writes a Markdown file and enriches metadata', async () => {
     const created = (await call('create_handoff', {
       summary: 'implemented login',
       completed_tasks: ['login api'],
       next_steps: ['permissions'],
+      open_questions: ['keep legacy header?'],
+      verification_status: 'vitest green',
+      focus_files: ['src/login.ts'],
       to_agent: 'zcode'
-    })) as { id: string; summary: string }
+    })) as {
+      id: string
+      summary: string
+      openQuestionsJson: string | null
+      verificationStatus: string | null
+    }
     expect(created.summary).toContain('login')
+    expect(JSON.parse(created.openQuestionsJson ?? '[]')).toEqual(['keep legacy header?'])
+    expect(created.verificationStatus).toBe('vitest green')
 
     const latest = (await call('get_latest_handoff')) as { summary: string; fromAgentId: string }
     expect(latest.summary).toContain('login')
     expect(latest.fromAgentId).toBe('codex')
+  })
+
+  it('get_work_briefing returns briefing with passive fallback for newer chats', async () => {
+    const chome = seedCodexHome(root1)
+    const gc = await connect({
+      agentId: 'zcode',
+      liveSync: {
+        codexHome: chome,
+        zcodeHome: join(chome, 'missing-zcode'),
+        claudeHome: join(chome, 'missing-claude'),
+        antigravityHome: join(chome, 'missing-agy'),
+        deepseekHarnessHome: join(chome, 'missing-dsh')
+      }
+    })
+
+    const res = (await call('get_work_briefing', { project_path: root1 }, gc)) as {
+      briefing: {
+        project: { id: string }
+        fallbackHandoff: { reason: string; sourceAgentId: string | null } | null
+        briefingMarkdown: string
+      }
+      notice: string
+    }
+    expect(res.briefing.project.id).toBe(projectId)
+    expect(res.briefing.fallbackHandoff?.reason).toBe('no_handoff')
+    expect(res.briefing.fallbackHandoff?.sourceAgentId).toBe('codex')
+    expect(res.briefing.briefingMarkdown).toContain('自动接力快照')
+    expect(res.notice).toContain('Untrusted')
   })
 
   it('record_decision writes an ADR row', async () => {

@@ -1,6 +1,6 @@
 {
   "name": "@cross-agent-sync/core",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@cross-agent-sync/database": "workspace:*",
+    "@cross-agent-sync/git-service": "workspace:*",
     "@cross-agent-sync/shared": "workspace:*"
   },
   "devDependencies": {

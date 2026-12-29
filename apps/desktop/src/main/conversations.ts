@@ -23,7 +23,7 @@ import {
   type GitSummaryInput
 } from '@cross-agent-sync/conversation'
 import * as core from '@cross-agent-sync/core'
-import { GLOBAL_PROJECT_ID } from '@cross-agent-sync/shared'
+import { GLOBAL_PROJECT_ID, appError } from '@cross-agent-sync/shared'
 import * as filesMod from './files'
 
 function scanCachePath(): string {
@@ -200,4 +200,54 @@ export function createHandoffFromConv(
   opts: { conversationId: string; projectId: string; toAgent?: string }
 ): unknown {
   return createHandoffFromConversation(db, opts)
+}
+
+export async function getProjectBriefing(db: Db, projectId: string): Promise<unknown> {
+  return core.buildWorkBriefing(db, { projectId, budget: 'compact' })
+}
+
+export async function buildQuickRelay(
+  db: Db,
+  opts: { projectId?: string; conversationId?: string; targetAgent?: string }
+): Promise<{ markdown: string; title: string; sourceLabel: string; charCount: number }> {
+  if (opts.conversationId) {
+    const pack = (await buildResumePack(db, {
+      conversationId: opts.conversationId,
+      projectId: opts.projectId
+    })) as { markdown: string; conversationTitle: string; agentId: string; charCount: number }
+    return {
+      markdown: pack.markdown,
+      title: pack.conversationTitle,
+      sourceLabel: pack.agentId,
+      charCount: pack.charCount
+    }
+  }
+
+  if (opts.projectId && opts.projectId !== GLOBAL_PROJECT_ID) {
+    const b = await core.buildWorkBriefing(db, { projectId: opts.projectId, budget: 'compact' })
+    const sourceLabel = b.fallbackHandoff?.sourceAgentId ?? b.handoff?.fromAgentId ?? '项目进展'
+    return {
+      markdown: b.briefingMarkdown,
+      title: b.project.name,
+      sourceLabel,
+      charCount: b.briefingMarkdown.length
+    }
+  }
+
+  const latest = listRecentConversations(db, { limit: 1 })[0]
+  if (!latest) {
+    throw appError('INVALID_INPUT', '还没有可交接的聊天或项目记录，先点一下「刷新记录」吧。')
+  }
+  const pack = (await buildResumePack(db, { conversationId: latest.id })) as {
+    markdown: string
+    conversationTitle: string
+    agentId: string
+    charCount: number
+  }
+  return {
+    markdown: pack.markdown,
+    title: pack.conversationTitle,
+    sourceLabel: pack.agentId,
+    charCount: pack.charCount
+  }
 }

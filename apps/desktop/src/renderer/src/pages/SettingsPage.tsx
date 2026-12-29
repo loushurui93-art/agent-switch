@@ -1,10 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  Archive,
+  CheckCircle2,
+  CircleAlert,
+  Download,
+  Monitor,
+  Moon,
+  RefreshCw,
+  ShieldCheck,
+  Sun
+} from 'lucide-react'
+import {
   api,
-  ApiError,
+  type AppPrefs,
   type DoctorFinding,
   type UpdateState as ClientUpdateState
 } from '../lib/api'
+import { friendlyError } from '../lib/labels'
+import { applyTheme, getStoredTheme, type ThemeMode } from '../lib/theme'
 
 const APP_VERSION: string = (window as unknown as { api: { appInfo: { version: string } } }).api
   .appInfo.version
@@ -14,14 +27,24 @@ interface BackupRow {
   file: string
 }
 
-export default function SettingsPage(): React.ReactElement {
+export default function SettingsPage({
+  onThemeChange,
+  onToast
+}: {
+  onThemeChange: (mode: ThemeMode) => void
+  onToast: (msg: string) => void
+}): React.ReactElement {
+  const [prefs, setPrefs] = useState<AppPrefs>({
+    theme: getStoredTheme(),
+    minimizeToTray: true,
+    quickRelayShortcut: 'Alt+Shift+C'
+  })
   const [backups, setBackups] = useState<BackupRow[]>([])
-  const [message, setMessage] = useState<string | null>(null)
   const [doctor, setDoctor] = useState<DoctorFinding[] | null>(null)
   const [doctorBusy, setDoctorBusy] = useState(false)
   const [updateBusy, setUpdateBusy] = useState(false)
   const [updateState, setUpdateState] = useState<ClientUpdateState | null>(null)
-  const [updateMessage, setUpdateMessage] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
   const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const stopPolling = (): void => {
@@ -31,252 +54,331 @@ export default function SettingsPage(): React.ReactElement {
     }
   }
 
-  const pollState = (): void => {
-    stopPolling()
-    pollTimer.current = setInterval(async () => {
+  useEffect(() => {
+    void (async () => {
       try {
-        const s = await api.update.state()
-        setUpdateState(s)
-        // terminal phases end the polling
-        if (s.phase === 'up-to-date' || s.phase === 'downloaded' || s.phase === 'error') {
-          stopPolling()
-          setUpdateBusy(false)
-        }
+        const [p, list] = await Promise.all([api.prefs.get(), api.data.listBackups()])
+        setPrefs(p)
+        setBackups(list)
       } catch {
-        /* transient */
+        /* ignore */
       }
-    }, 1000)
+    })()
+    return stopPolling
+  }, [])
+
+  const updatePref = async (patch: Partial<AppPrefs>): Promise<void> => {
+    try {
+      const next = await api.prefs.save(patch)
+      setPrefs(next)
+      if (patch.theme) {
+        applyTheme(patch.theme)
+        onThemeChange(patch.theme)
+      }
+      onToast('设置已保存。')
+    } catch (e) {
+      setError(friendlyError(e))
+    }
   }
 
   const checkUpdate = async (): Promise<void> => {
     setUpdateBusy(true)
-    setUpdateMessage(null)
+    setError(null)
     setUpdateState(null)
     try {
       const s = await api.update.check()
       setUpdateState(s)
-      // a download continues in the background after 'available'
-      if (s.phase === 'available') pollState()
-      else setUpdateBusy(false)
+      if (s.phase === 'available') {
+        stopPolling()
+        pollTimer.current = setInterval(async () => {
+          try {
+            const st = await api.update.state()
+            setUpdateState(st)
+            if (st.phase === 'up-to-date' || st.phase === 'downloaded' || st.phase === 'error') {
+              stopPolling()
+              setUpdateBusy(false)
+            }
+          } catch {
+            /* transient */
+          }
+        }, 1000)
+      } else {
+        setUpdateBusy(false)
+      }
     } catch (e) {
-      setUpdateMessage(String(e))
+      setError(friendlyError(e))
       setUpdateBusy(false)
     }
   }
 
-  const installUpdate = async (): Promise<void> => {
-    try {
-      await api.update.install()
-      // the app quits and the installer takes over
-      setUpdateMessage('正在退出应用并运行安装程序…')
-    } catch (e) {
-      setUpdateMessage(String(e))
-    }
-  }
-
-  useEffect(() => stopPolling, [])
-
-  const renderUpdateStatus = (): React.ReactElement | null => {
-    const s = updateState
-    if (!s) return null
-    switch (s.phase) {
-      case 'checking':
-        return <span>检查中…</span>
-      case 'up-to-date':
-        return <span className="text-emerald-400">已是最新版本（v{s.version}）。</span>
-      case 'available':
-        return <span>发现新版本 v{s.version}，正在后台下载…</span>
-      case 'downloading':
-        return (
-          <span>
-            下载中 v{s.version}：{s.percent}%
-          </span>
-        )
-      case 'downloaded':
-        return <span className="text-emerald-400">新版本 v{s.version} 已就绪。</span>
-      case 'error':
-        return <span className="text-red-400">检查失败：{s.message}</span>
-      default:
-        return null
-    }
-  }
-
-  const runDoctor = async (): Promise<void> => {
+  const runHealthCheck = async (): Promise<void> => {
     setDoctorBusy(true)
     setDoctor(null)
     try {
       setDoctor(await api.doctor.run())
     } catch (e) {
-      setMessage(String(e))
+      setError(friendlyError(e))
     } finally {
       setDoctorBusy(false)
     }
   }
 
-  const refresh = async (): Promise<void> => {
+  const createBackup = async (): Promise<void> => {
     try {
+      await api.data.backup()
       setBackups(await api.data.listBackups())
+      onToast('已创建一份数据备份。')
     } catch (e) {
-      setMessage(String(e))
+      setError(friendlyError(e))
     }
   }
 
-  useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      try {
-        const list = await api.data.listBackups()
-        if (!cancelled) setBackups(list)
-      } catch {
-        /* ignore */
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [])
-
-  const backup = async (): Promise<void> => {
-    try {
-      const r = await api.data.backup()
-      setMessage(`已备份到 ${r.file}`)
-      await refresh()
-    } catch (e) {
-      setMessage(String(e))
-    }
-  }
-
-  const restore = async (name: string): Promise<void> => {
-    if (
-      !window.confirm(`用备份「${name}」覆盖当前数据？\n（覆盖前会自动再做一次当前数据的快照）`)
-    ) {
-      return
-    }
+  const restoreBackup = async (name: string): Promise<void> => {
+    if (!window.confirm(`确认恢复到备份「${name}」？（恢复前会自动先存一份现在的快照）`)) return
     try {
       await api.data.restore(name)
-      setMessage(`已从 ${name} 恢复。页面数据需刷新后生效（建议重启应用）。`)
+      onToast('已恢复数据，重启软件后全部生效。')
     } catch (e) {
-      setMessage(e instanceof ApiError ? `${e.code}: ${e.message}` : String(e))
+      setError(friendlyError(e))
     }
   }
 
   return (
-    <div className="p-6">
-      <h1 className="mb-4 text-xl font-semibold">设置</h1>
-
-      <div className="mb-6 rounded-lg border border-neutral-800 bg-neutral-900/40 p-4">
-        <div className="mb-2 text-sm font-medium">数据备份与恢复</div>
-        <p className="mb-3 text-xs text-neutral-500">
-          备份包含项目/任务/交接/会话索引数据库（项目里的 .agent-sync/ Markdown
-          文件本身就在磁盘上，建议随项目进 Git）。
-        </p>
-        <button
-          onClick={backup}
-          className="rounded bg-blue-600 px-4 py-2 text-sm font-medium hover:bg-blue-500"
-        >
-          立即备份
-        </button>
-        {message && <div className="mt-3 break-all text-xs text-neutral-400">{message}</div>}
-        <div className="mt-4 space-y-1">
-          {backups.map((b) => (
-            <div
-              key={b.name}
-              className="flex items-center justify-between rounded border border-neutral-800 px-3 py-2 text-xs"
-            >
-              <span className="truncate text-neutral-300">{b.name}</span>
-              <button
-                onClick={() => restore(b.name)}
-                className="ml-3 shrink-0 rounded bg-neutral-800 px-3 py-1 hover:bg-neutral-700"
-              >
-                恢复
-              </button>
-            </div>
-          ))}
-          {backups.length === 0 && <div className="text-xs text-neutral-500">暂无备份</div>}
-        </div>
+    <div className="mx-auto max-w-3xl space-y-5 px-8 py-7">
+      <div>
+        <h1 className="text-xl font-semibold text-[var(--text-primary)]">设置</h1>
+        <p className="mt-1 text-sm text-[var(--text-secondary)]">外观、后台常驻、更新与备份。</p>
       </div>
 
-      <div className="mb-6 rounded-lg border border-neutral-800 bg-neutral-900/40 p-4">
-        <div className="mb-2 flex items-center justify-between">
-          <div className="text-sm font-medium">软件更新</div>
-          <button
-            onClick={checkUpdate}
-            disabled={updateBusy}
-            className="rounded bg-neutral-800 px-3 py-1.5 text-xs hover:bg-neutral-700 disabled:opacity-40"
-          >
-            {updateBusy ? '检查中…' : '检查更新'}
-          </button>
+      {error && (
+        <div className="rounded-xl bg-[var(--danger-soft)] px-4 py-3 text-xs text-[var(--danger)]">
+          {error}
         </div>
-        <p className="mb-2 text-xs text-neutral-500">
-          当前版本 v{APP_VERSION}（数据目录：用户 AppData，纯本地无上报）
-        </p>
-        {updateState?.phase === 'downloading' && (
-          <div className="mb-2 h-1.5 w-full overflow-hidden rounded bg-neutral-800">
-            <div
-              className="h-full bg-blue-500 transition-all"
-              style={{ width: `${updateState.percent}%` }}
-            />
+      )}
+
+      {/* Appearance & behavior */}
+      <section
+        className="rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)] p-5"
+        style={{ boxShadow: 'var(--shadow-card)' }}
+      >
+        <h2 className="text-sm font-semibold text-[var(--text-primary)]">外观与使用习惯</h2>
+
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
+          <div>
+            <div className="text-sm text-[var(--text-primary)]">界面配色</div>
+            <div className="text-xs text-[var(--text-muted)]">温润浅色适合白天，深色适合夜间。</div>
+          </div>
+          <div className="flex rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] p-0.5 text-xs">
+            {(
+              [
+                { id: 'light', label: '浅色', Icon: Sun },
+                { id: 'dark', label: '深色', Icon: Moon },
+                { id: 'system', label: '跟随系统', Icon: Monitor }
+              ] as const
+            ).map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                onClick={() => void updatePref({ theme: id })}
+                className={`flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 transition-colors ${
+                  prefs.theme === id
+                    ? 'bg-[var(--bg-surface)] font-medium text-[var(--text-primary)] shadow-xs'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="mt-4 flex items-center justify-between gap-3 border-b border-[var(--border)] pb-4">
+          <div>
+            <div className="text-sm text-[var(--text-primary)]">关闭窗口时留在右下角托盘</div>
+            <div className="text-xs text-[var(--text-muted)]">
+              平时默默在后台待命，点托盘图标就能随时叫出来。
+            </div>
+          </div>
+          <Toggle
+            checked={prefs.minimizeToTray}
+            onChange={(v) => void updatePref({ minimizeToTray: v })}
+          />
+        </div>
+
+        <div className="mt-4 flex items-center justify-between gap-3">
+          <div>
+            <div className="text-sm text-[var(--text-primary)]">全局快速交接快捷键</div>
+            <div className="text-xs text-[var(--text-muted)]">
+              随时按下{' '}
+              <kbd className="rounded border border-[var(--border)] bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-[11px]">
+                Alt+Shift+C
+              </kbd>{' '}
+              弹出迷你浮窗，一键把进度带给别的 AI。
+            </div>
+          </div>
+          <Toggle
+            checked={Boolean(prefs.quickRelayShortcut)}
+            onChange={(v) => void updatePref({ quickRelayShortcut: v ? 'Alt+Shift+C' : '' })}
+          />
+        </div>
+      </section>
+
+      {/* Updates */}
+      <section
+        className="rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)] p-5"
+        style={{ boxShadow: 'var(--shadow-card)' }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">软件更新</h2>
+            <p className="mt-0.5 text-xs text-[var(--text-muted)]">当前版本 v{APP_VERSION}</p>
+          </div>
+          <div className="flex items-center gap-2">
+            {updateState?.phase === 'downloaded' && (
+              <button
+                onClick={() => void api.update.install()}
+                className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-medium text-[var(--accent-ink)] hover:bg-[var(--accent-hover)]"
+              >
+                <Download className="h-3.5 w-3.5" />
+                重启并安装 v{updateState.version}
+              </button>
+            )}
+            <button
+              onClick={() => void checkUpdate()}
+              disabled={updateBusy}
+              className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${updateBusy ? 'animate-spin' : ''}`} />
+              {updateBusy ? '检查中…' : '检查更新'}
+            </button>
+          </div>
+        </div>
+        {updateState && (
+          <div className="mt-3 text-xs text-[var(--text-secondary)]">
+            {updateState.phase === 'up-to-date' && `已经是最新版本（v${updateState.version}）。`}
+            {updateState.phase === 'available' && `发现新版本 v${updateState.version}，正在下载…`}
+            {updateState.phase === 'downloading' &&
+              `正在下载新版本 v${updateState.version}（${updateState.percent}%）`}
+            {updateState.phase === 'downloaded' &&
+              `新版本 v${updateState.version} 已准备好，点上方按钮重启即可完成升级。`}
+            {updateState.phase === 'error' && `检查更新失败：${updateState.message}`}
           </div>
         )}
-        {updateState && <div className="mb-2 text-xs">{renderUpdateStatus()}</div>}
-        {updateState?.phase === 'downloaded' && (
-          <button
-            onClick={installUpdate}
-            className="mb-2 mr-3 rounded bg-emerald-600 px-4 py-2 text-sm font-semibold hover:bg-emerald-500"
-          >
-            重启并安装 v{updateState.version}
-          </button>
-        )}
-        {updateMessage && <div className="mb-2 text-xs text-neutral-300">{updateMessage}</div>}
-      </div>
+      </section>
 
-      <div className="mb-6 rounded-lg border border-neutral-800 bg-neutral-900/40 p-4">
-        <div className="mb-2 flex items-center justify-between">
-          <div className="text-sm font-medium">健康自检</div>
+      {/* Health Check */}
+      <section
+        className="rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)] p-5"
+        style={{ boxShadow: 'var(--shadow-card)' }}
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">一键体检</h2>
+            <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+              快速检查本机数据、工具连接是否一切正常。
+            </p>
+          </div>
           <button
-            onClick={runDoctor}
+            onClick={() => void runHealthCheck()}
             disabled={doctorBusy}
-            className="rounded bg-neutral-800 px-3 py-1.5 text-xs hover:bg-neutral-700 disabled:opacity-40"
+            className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50"
           >
-            {doctorBusy ? '检查中…' : '运行自检'}
+            <ShieldCheck className="h-3.5 w-3.5" />
+            {doctorBusy ? '体检中…' : '开始体检'}
           </button>
         </div>
-        <p className="mb-3 text-xs text-neutral-500">
-          检测 Agent 安装、MCP 配置与连通性（会真实启动一次 MCP 服务器握手）、数据与备份状态。
-        </p>
+
         {doctor && (
-          <div className="space-y-1">
+          <div className="mt-4 space-y-1.5">
             {doctor.map((f, i) => (
               <div
                 key={i}
-                className="flex items-start justify-between gap-3 rounded border border-neutral-800 px-3 py-2 text-xs"
+                className="flex items-center justify-between gap-3 rounded-xl bg-[var(--bg-canvas)] px-3.5 py-2 text-xs"
               >
-                <div className="min-w-0">
-                  <span className="text-neutral-300">
-                    [{f.group}] {f.name}
-                  </span>
-                  {f.detail && <div className="mt-0.5 break-all text-neutral-500">{f.detail}</div>}
+                <div className="flex items-center gap-2 text-[var(--text-primary)]">
+                  {f.status === 'ok' ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--success)]" />
+                  ) : (
+                    <CircleAlert
+                      className="h-3.5 w-3.5 shrink-0"
+                      style={{
+                        color: f.status === 'fail' ? 'var(--danger)' : 'var(--warning)'
+                      }}
+                    />
+                  )}
+                  <span className="font-medium">{f.name.replace(/MCP/g, '连接')}</span>
                 </div>
-                <span
-                  className={`shrink-0 ${
-                    f.status === 'ok'
-                      ? 'text-emerald-400'
-                      : f.status === 'warn'
-                        ? 'text-amber-400'
-                        : 'text-red-400'
-                  }`}
-                >
-                  {f.status === 'ok' ? '✓' : f.status === 'warn' ? '⚠' : '✗'}
-                </span>
+                <span className="truncate text-[var(--text-muted)]">{f.detail ?? ''}</span>
               </div>
             ))}
           </div>
         )}
-      </div>
+      </section>
 
-      <div className="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4 text-xs text-neutral-500">
-        Cross-Agent Sync v{APP_VERSION} · 数据目录：用户 AppData · Local-first：无任何网络上报
-      </div>
+      {/* Backups */}
+      <section
+        className="rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)] p-5"
+        style={{ boxShadow: 'var(--shadow-card)' }}
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">数据备份与恢复</h2>
+            <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+              所有记录都在你自己的电脑里，随时可以一键备份。
+            </p>
+          </div>
+          <button
+            onClick={() => void createBackup()}
+            className="flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          >
+            <Archive className="h-3.5 w-3.5" />
+            立即备份
+          </button>
+        </div>
+        {backups.length > 0 && (
+          <div className="mt-4 space-y-1.5">
+            {backups.map((b) => (
+              <div
+                key={b.name}
+                className="flex items-center justify-between rounded-xl bg-[var(--bg-canvas)] px-3.5 py-2 text-xs"
+              >
+                <span className="truncate text-[var(--text-secondary)]">{b.name}</span>
+                <button
+                  onClick={() => void restoreBackup(b.name)}
+                  className="shrink-0 cursor-pointer rounded-lg px-2.5 py-1 text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                >
+                  恢复
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
+  )
+}
+
+function Toggle({
+  checked,
+  onChange
+}: {
+  checked: boolean
+  onChange: (next: boolean) => void
+}): React.ReactElement {
+  return (
+    <button
+      role="switch"
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      className={`relative h-6 w-11 shrink-0 cursor-pointer rounded-full transition-colors ${
+        checked ? 'bg-[var(--accent)]' : 'bg-[var(--border-strong)]'
+      }`}
+    >
+      <span
+        className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+          checked ? 'left-[22px]' : 'left-0.5'
+        }`}
+      />
+    </button>
   )
 }

@@ -1,4 +1,5 @@
 import { Fragment, useState } from 'react'
+import { ChevronDown, ChevronRight, Wrench } from 'lucide-react'
 
 type Block =
   | { type: 'code'; lang: string; code: string }
@@ -170,7 +171,7 @@ function renderInline(text: string): React.ReactNode[] {
       return (
         <code
           key={idx}
-          className="rounded bg-neutral-800/90 px-1.5 py-0.5 font-mono text-xs text-amber-200"
+          className="rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 font-mono text-xs text-[var(--accent)]"
         >
           {part.slice(1, -1)}
         </code>
@@ -178,21 +179,21 @@ function renderInline(text: string): React.ReactNode[] {
     }
     if (part.startsWith('**') && part.endsWith('**') && part.length >= 4) {
       return (
-        <strong key={idx} className="font-semibold text-neutral-100">
+        <strong key={idx} className="font-semibold text-[var(--text-primary)]">
           {part.slice(2, -2)}
         </strong>
       )
     }
     if (part.startsWith('*') && part.endsWith('*') && part.length >= 2) {
       return (
-        <em key={idx} className="italic text-neutral-200">
+        <em key={idx} className="italic text-[var(--text-secondary)]">
           {part.slice(1, -1)}
         </em>
       )
     }
     if (part.startsWith('~~') && part.endsWith('~~') && part.length >= 4) {
       return (
-        <del key={idx} className="line-through text-neutral-500">
+        <del key={idx} className="line-through text-[var(--text-muted)]">
           {part.slice(2, -2)}
         </del>
       )
@@ -208,7 +209,7 @@ function renderInline(text: string): React.ReactNode[] {
             href={url}
             target="_blank"
             rel="noreferrer"
-            className="text-blue-400 underline hover:text-blue-300"
+            className="text-[var(--accent)] underline underline-offset-2 hover:opacity-80"
           >
             {label}
           </a>
@@ -228,18 +229,18 @@ function CodeBlock({ lang, code }: { lang: string; code: string }): React.ReactE
     setTimeout(() => setCopied(false), 1500)
   }
   return (
-    <div className="overflow-hidden rounded border border-neutral-800 bg-neutral-950/90">
-      <div className="flex items-center justify-between border-b border-neutral-800/80 bg-neutral-900/70 px-3 py-1 text-[11px] text-neutral-400">
+    <div className="overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)]">
+      <div className="flex items-center justify-between border-b border-[var(--border)] px-3 py-1.5 text-[11px] text-[var(--text-muted)]">
         <span className="font-mono">{lang || 'code'}</span>
         <button
           type="button"
           onClick={copy}
-          className="rounded px-1.5 py-0.5 text-[11px] text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
+          className="cursor-pointer rounded px-2 py-0.5 text-[11px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
         >
           {copied ? '已复制' : '复制'}
         </button>
       </div>
-      <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed text-neutral-200">
+      <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed text-[var(--text-primary)]">
         <code>{code}</code>
       </pre>
     </div>
@@ -255,22 +256,30 @@ function ToolGroup({
 }): React.ReactElement {
   const [open, setOpen] = useState(defaultExpanded)
   return (
-    <div className="rounded border border-neutral-800/80 bg-neutral-900/50 text-xs">
+    <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-subtle)] text-xs">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between px-2.5 py-1.5 text-left text-neutral-400 hover:text-neutral-200"
+        className="flex w-full cursor-pointer items-center justify-between px-3 py-2 text-left text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
       >
-        <span className="truncate font-mono">
-          🔧 工具调用（{lines.length} 条）
-          {!open && lines[0] ? ` · ${lines[0].slice(0, 70)}` : ''}
+        <span className="flex min-w-0 items-center gap-1.5 truncate">
+          <Wrench className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" />
+          <span className="truncate">已折叠 {lines.length} 步操作过程</span>
         </span>
-        <span className="ml-2 shrink-0 text-[11px] text-neutral-500">
-          {open ? '收起 ▾' : '展开 ▸'}
+        <span className="ml-2 flex shrink-0 items-center gap-0.5 text-[11px] text-[var(--text-muted)]">
+          {open ? (
+            <>
+              收起 <ChevronDown className="h-3.5 w-3.5" />
+            </>
+          ) : (
+            <>
+              展开 <ChevronRight className="h-3.5 w-3.5" />
+            </>
+          )}
         </span>
       </button>
       {open && (
-        <div className="space-y-1 border-t border-neutral-800/80 px-2.5 py-2 font-mono text-[11px] text-neutral-400">
+        <div className="space-y-1 border-t border-[var(--border)] px-3 py-2 font-mono text-[11px] text-[var(--text-secondary)]">
           {lines.map((l, i) => (
             <div key={i} className="whitespace-pre-wrap break-all">
               {l}
@@ -291,7 +300,7 @@ export default function MarkdownView({
 }): React.ReactElement {
   const blocks = parseBlocks(content)
   return (
-    <div className="space-y-2 text-sm leading-relaxed text-neutral-200">
+    <div className="space-y-2.5 text-[14px] leading-relaxed text-[var(--text-primary)]">
       {blocks.map((b, i) => {
         switch (b.type) {
           case 'code':
@@ -305,14 +314,14 @@ export default function MarkdownView({
               />
             )
           case 'hr':
-            return <hr key={i} className="border-neutral-800" />
+            return <hr key={i} className="border-[var(--border)]" />
           case 'heading': {
             const cls =
               b.level === 1
-                ? 'text-base font-bold text-neutral-100'
+                ? 'text-base font-semibold text-[var(--text-primary)]'
                 : b.level === 2
-                  ? 'text-sm font-semibold text-neutral-100'
-                  : 'text-sm font-medium text-neutral-200'
+                  ? 'text-[15px] font-semibold text-[var(--text-primary)]'
+                  : 'text-sm font-medium text-[var(--text-primary)]'
             return (
               <div key={i} className={cls}>
                 {renderInline(b.text)}
@@ -321,7 +330,10 @@ export default function MarkdownView({
           }
           case 'quote':
             return (
-              <blockquote key={i} className="border-l-2 border-neutral-700 pl-3 text-neutral-400">
+              <blockquote
+                key={i}
+                className="rounded-r border-l-2 border-[var(--border-strong)] bg-[var(--bg-subtle)]/60 py-1 pl-3 pr-2 text-[var(--text-secondary)]"
+              >
                 {b.lines.map((l, j) => (
                   <p key={j} className="whitespace-pre-wrap break-words">
                     {renderInline(l)}
@@ -351,12 +363,15 @@ export default function MarkdownView({
             )
           case 'table':
             return (
-              <div key={i} className="overflow-x-auto rounded border border-neutral-800">
+              <div key={i} className="overflow-x-auto rounded-lg border border-[var(--border)]">
                 <table className="w-full border-collapse text-left text-xs">
-                  <thead className="bg-neutral-900 text-neutral-300">
+                  <thead className="bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
                     <tr>
                       {b.headers.map((h, j) => (
-                        <th key={j} className="border-b border-neutral-800 px-3 py-1.5 font-medium">
+                        <th
+                          key={j}
+                          className="border-b border-[var(--border)] px-3 py-1.5 font-medium"
+                        >
                           {renderInline(h)}
                         </th>
                       ))}
@@ -364,9 +379,9 @@ export default function MarkdownView({
                   </thead>
                   <tbody>
                     {b.rows.map((row, r) => (
-                      <tr key={r} className="border-b border-neutral-800/60 last:border-b-0">
+                      <tr key={r} className="border-b border-[var(--border)] last:border-b-0">
                         {b.headers.map((_, c) => (
-                          <td key={c} className="px-3 py-1.5 text-neutral-300">
+                          <td key={c} className="px-3 py-1.5 text-[var(--text-primary)]">
                             {renderInline(row[c] ?? '')}
                           </td>
                         ))}

@@ -36,22 +36,24 @@ test.afterAll(async () => {
 })
 
 async function createProjectViaUi(): Promise<void> {
-  await page.getByRole('button', { name: /项目记忆$/ }).click()
+  await page.locator('aside').getByRole('button', { name: '项目笔记' }).click()
+  await page.getByRole('button', { name: /文件夹管理/ }).click()
   await page.getByPlaceholder('项目名称').fill('E2E Demo')
-  await page.getByPlaceholder('项目根目录').fill(projectDir)
-  await page.getByRole('button', { name: '创建项目' }).click()
-  await expect(page.getByRole('heading', { name: '项目记忆' })).toBeVisible()
-  await expect(page.locator('main').getByText('E2E Demo', { exact: false })).toBeVisible()
+  await page.getByPlaceholder('文件夹位置').fill(projectDir)
+  await page.getByRole('button', { name: '添加文件夹', exact: true }).last().click()
+  await expect(page.getByRole('heading', { name: '项目笔记' })).toBeVisible()
+  await expect(page.locator('header select')).toBeVisible()
 }
 
-test('launches with the global conversations view', async () => {
+test('launches with the relay home view', async () => {
   await expect(page.getByText('Cross-Agent Sync')).toBeVisible()
   const sidebar = page.locator('aside')
-  await expect(sidebar.getByRole('button', { name: '💬 会话' })).toBeVisible()
-  await expect(sidebar.getByRole('button', { name: '📂 项目记忆' })).toBeVisible()
-  await expect(sidebar.getByRole('button', { name: '⚡ Agent 接入' })).toBeVisible()
-  await expect(sidebar.getByRole('button', { name: '⚙ 设置' })).toBeVisible()
-  await expect(page.getByRole('button', { name: '全部历史流' })).toBeVisible()
+  await expect(sidebar.getByRole('button', { name: '接力台' })).toBeVisible()
+  await expect(sidebar.getByRole('button', { name: '项目笔记' })).toBeVisible()
+  await expect(sidebar.getByRole('button', { name: '我的工具' })).toBeVisible()
+  await expect(sidebar.getByRole('button', { name: '设置' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '全部聊天' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '换个 AI 接着聊' })).toBeVisible()
 })
 
 test('creates a project and scaffolds .agent-sync', async () => {
@@ -64,20 +66,20 @@ test('creates a project and scaffolds .agent-sync', async () => {
 })
 
 test('edits and saves context through the UI', async () => {
-  await page.getByRole('button', { name: '共享文档', exact: true }).click()
-  await page.getByRole('button', { name: '项目概览' }).click()
+  await page.getByRole('button', { name: '简介与进度', exact: true }).click()
+  await page.getByRole('button', { name: '项目简介', exact: true }).click()
   const editor = page.locator('textarea')
   await editor.fill('# E2E Overview\n\nEdited by Playwright.')
-  await page.getByRole('button', { name: /保存$/ }).click()
-  await expect(page.getByText('已保存')).toBeVisible()
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(page.getByText('已保存', { exact: true })).toBeVisible()
   const onDisk = readFileSync(join(projectDir, '.agent-sync', 'context', 'overview.md'), 'utf8')
   expect(onDisk).toContain('Edited by Playwright.')
 })
 
 test('creates a task and flips its status', async () => {
-  await page.getByRole('button', { name: '任务清单', exact: true }).click()
-  await page.getByPlaceholder('新任务标题').fill('e2e-task-1')
-  await page.getByRole('button', { name: /添加$/ }).click()
+  await page.getByRole('button', { name: '待办清单', exact: true }).click()
+  await page.getByPlaceholder('写下接下来要做的事…').fill('e2e-task-1')
+  await page.getByRole('button', { name: '添加', exact: true }).click()
   await expect(page.getByText('e2e-task-1')).toBeVisible()
   await page.locator('main select').selectOption('done')
   await expect(page.locator('main select')).toHaveValue('done')
@@ -92,11 +94,11 @@ test('persistence across restart', async () => {
   page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
 
-  // global conversations renders first after relaunch; navigate to 项目记忆
-  await page.locator('aside').getByRole('button', { name: '📂 项目记忆' }).click()
-  await page.getByRole('button', { name: '任务清单', exact: true }).click()
+  // relay home renders first after relaunch; navigate to 项目笔记
+  await page.locator('aside').getByRole('button', { name: '项目笔记' }).click()
+  await page.getByRole('button', { name: '待办清单', exact: true }).click()
   await expect(page.getByText('e2e-task-1')).toBeVisible()
-  await page.getByRole('button', { name: '共享文档', exact: true }).click()
-  await page.getByRole('button', { name: '项目概览' }).click()
+  await page.getByRole('button', { name: '简介与进度', exact: true }).click()
+  await page.getByRole('button', { name: '项目简介', exact: true }).click()
   await expect(page.locator('textarea')).toHaveValue(/Edited by Playwright/)
 })

@@ -66,7 +66,28 @@ const api = {
     applyMcp: (agentId: string, expectedHash: string, projectId?: string) =>
       ipcRenderer.invoke('agents:applyMcp', { projectId, agentId, expectedHash }) as Promise<
         IpcResult<unknown>
-      >
+      >,
+    connectAll: (projectId?: string) =>
+      ipcRenderer.invoke('agents:connectAll', { projectId }) as Promise<IpcResult<unknown>>
+  },
+  decisions: {
+    list: (projectId: string) =>
+      ipcRenderer.invoke('decisions:list', { projectId }) as Promise<IpcResult<unknown>>,
+    create: (input: { projectId: string; title: string; summary?: string }) =>
+      ipcRenderer.invoke('decisions:create', input) as Promise<IpcResult<unknown>>
+  },
+  prefs: {
+    get: () => ipcRenderer.invoke('prefs:get') as Promise<IpcResult<unknown>>,
+    save: (patch: {
+      theme?: 'light' | 'dark' | 'system'
+      minimizeToTray?: boolean
+      quickRelayShortcut?: string
+    }) => ipcRenderer.invoke('prefs:save', patch) as Promise<IpcResult<unknown>>
+  },
+  window: {
+    hideQuickRelay: () =>
+      ipcRenderer.invoke('window:hideQuickRelay') as Promise<IpcResult<boolean>>,
+    showMain: () => ipcRenderer.invoke('window:showMain') as Promise<IpcResult<boolean>>
   },
   conv: {
     import: (
@@ -115,9 +136,13 @@ const api = {
     }) => ipcRenderer.invoke('conv:buildResumePack', opts) as Promise<IpcResult<unknown>>,
     createHandoff: (opts: { conversationId: string; projectId: string; toAgent?: string }) =>
       ipcRenderer.invoke('conv:createHandoff', opts) as Promise<IpcResult<unknown>>,
+    briefing: (projectId: string) =>
+      ipcRenderer.invoke('conv:briefing', { projectId }) as Promise<IpcResult<unknown>>,
+    quickRelay: (opts: { projectId?: string; conversationId?: string; targetAgent?: string }) =>
+      ipcRenderer.invoke('conv:quickRelay', opts) as Promise<IpcResult<unknown>>,
     messages: (conversationId: string) =>
       ipcRenderer.invoke('conv:messages', { conversationId }) as Promise<IpcResult<unknown>>,
-    search: (q: { query: string; projectId?: string; limit?: number }) =>
+    search: (q: { query: string; projectId?: string; agentId?: string; limit?: number }) =>
       ipcRenderer.invoke('conv:search', q) as Promise<IpcResult<unknown>>,
     /** Live import progress from manual and background imports. */
     onProgress: (cb: (p: unknown) => void): (() => void) => {

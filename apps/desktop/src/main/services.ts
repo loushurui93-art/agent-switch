@@ -22,20 +22,33 @@ import {
   ConversationSearchSchema,
   ConversationSyncAllSchema,
   ConversationToHandoffSchema,
+  DecisionCreateSchema,
   McpPlanSchema,
   OptionalProjectIdSchema,
+  PrefsSaveSchema,
   ProjectCreateSchema,
   ProjectIdSchema,
+  QuickRelaySchema,
   RulesApplySchema,
   RulesPlanSchema,
   TaskCreateSchema,
   TaskUpdateSchema,
   type IpcResult
 } from '@cross-agent-sync/shared'
-import { agentsStatus, applyMcp, applyRules, cleanupMcpConfigs, planMcp, planRules } from './agents'
+import {
+  agentsStatus,
+  applyMcp,
+  applyRules,
+  cleanupMcpConfigs,
+  connectAllDetectedAgents,
+  planMcp,
+  planRules
+} from './agents'
 import * as conversationsMod from './conversations'
 import * as filesMod from './files'
 import { runDoctor } from './doctor'
+import { loadPrefs, savePrefs } from './prefs'
+import { applyRuntimePrefs, hideQuickRelayWindow, showMainWindow } from './index'
 
 let handle: Db | null = null
 
@@ -143,6 +156,41 @@ export function registerIpc(): void {
   on('agents:applyMcp', AgentActionSchema, (input) =>
     applyMcp(input.agentId, input.expectedHash, input.projectId)
   )
+  on('agents:connectAll', OptionalProjectIdSchema, (input) =>
+    connectAllDetectedAgents(input.projectId)
+  )
+
+  on('decisions:list', ProjectIdSchema, (input) => core.listDecisions(db(), input.projectId))
+  on('decisions:create', DecisionCreateSchema, (input) =>
+    core.recordDecision(db(), {
+      projectId: input.projectId,
+      title: input.title,
+      summary: input.summary,
+      actor: { type: 'user' }
+    })
+  )
+
+  on('conv:briefing', ProjectIdSchema, (input) =>
+    conversationsMod.getProjectBriefing(db(), input.projectId)
+  )
+  on('conv:quickRelay', QuickRelaySchema, (input) => conversationsMod.buildQuickRelay(db(), input))
+
+  on('prefs:get', Passthrough, () => loadPrefs())
+  on('prefs:save', PrefsSaveSchema, (input) => {
+    const next = savePrefs(input)
+    applyRuntimePrefs(next)
+    return next
+  })
+
+  on('window:hideQuickRelay', Passthrough, () => {
+    hideQuickRelayWindow()
+    return true
+  })
+  on('window:showMain', Passthrough, () => {
+    hideQuickRelayWindow()
+    showMainWindow()
+    return true
+  })
 
   on('conv:import', ConversationImportSchema, (input) =>
     conversationsMod.importForProject(db(), input.projectId, {
