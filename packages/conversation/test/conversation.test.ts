@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -12,13 +12,17 @@ import {
   createHandoff,
   recordDecision,
   saveContext,
+  saveUserMemory,
   getLatestHandoff
 } from '@agent-switch/core'
 import { GLOBAL_PROJECT_ID } from '@agent-switch/shared'
 import {
   assignConversationProject,
   buildResumeContextPack,
+  cleanClaudeText,
+  cleanCodexUserText,
   createHandoffFromConversation,
+  extractCleanSnippetText,
   getConversation,
   importConversation,
   importProjectConversations,
@@ -32,14 +36,20 @@ import {
   loadClaudeSession,
   loadCodexThread,
   loadDeepSeekHarnessSession,
+  loadScanCacheFile,
   loadZcodeSession,
-  cleanCodexUserText,
   makeTitle,
+  PARSER_VERSION,
   readZcodeProjectNames,
+  rebindGlobalConversations,
+  refreshSingleConversation,
   sanitizeStoredCodexConversations,
+  saveScanCacheFile,
   searchMessages,
   syncAllConversationsAsync,
-  syncRecentFromSources
+  syncRecentFromSources,
+  threadIdFromFilename,
+  tokenizeSearchQuery
 } from '../src'
 
 let db: Db
@@ -939,5 +949,366 @@ describe('searchMessages deduplication & short highlights', () => {
     expect(zcHit?.snippet).toContain('[UI]')
     expect(zcHit?.cwd).toBe('C:/work/ui')
     expect(zcHit?.updatedAt).toBeTruthy()
+  })
+})
+
+describe('v1.1.0 upgrades', () => {
+  it('threadIdFromFilename extracts clean UUIDs without 0-00-00- prefix', () => {
+    expect(PARSER_VERSION).toBe('codex-zcode-v3')
+    expect(
+      threadIdFromFilename(
+        'C:/Users/x/.codex/sessions/2026/12/11/rollout-2026-12-11T10-00-00-019d3e8f-1234-7000-8000-abcdef012345.jsonl'
+      )
+    ).toBe('019d3e8f-1234-7000-8000-abcdef012345')
+    expect(
+      threadIdFromFilename(
+        'rollout-2026-12-11T10-00-00-019d3e8f-1234-7000-8000-abcdef012345_extra.jsonl.zst'
+      )
+    ).toBe('019d3e8f-1234-7000-8000-abcdef012345')
+    expect(threadIdFromFilename('not-a-rollout.jsonl')).toBeUndefined()
+    expect(threadIdFromFilename('rollout-2026-12-11T10-00-00-short.jsonl')).toBeUndefined()
+  })
+
+  it('loadCodexThread resets bufTs across multiple assistant turns', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cas-bufts-'))
+    const id = 'aaaa1111bbbb2222cccc3333dddd4444'
+    const p = join(dir, `rollout-2026-12-11T10-00-00-${id}.jsonl`)
+    const t1 = '2026-12-11T10:00:05.000Z'
+    const t2 = '2026-12-11T10:05:10.000Z'
+    const t3 = '2026-12-11T10:10:20.000Z'
+    writeFileSync(
+      p,
+      [
+        JSON.stringify({ timestamp: '2026-12-11T10:00:00.000Z', type: 'session_meta', payload: { id, cwd: projectDir } }),
+        JSON.stringify({ timestamp: '2026-12-11T10:00:01.000Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'turn 1' }] } }),
+        JSON.stringify({ timestamp: t1, type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'reply 1' }] } }),
+        JSON.stringify({ timestamp: '2026-12-11T10:05:00.000Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'turn 2' }] } }),
+        JSON.stringify({ timestamp: t2, type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'reply 2a' }] } }),
+        JSON.stringify({ timestamp: t3, type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'reply 2b' }] } })
+      ].join('\n') + '\n',
+      'utf8'
+    )
+    const conv = loadCodexThread(p)
+    const assts = conv.messages.filter((m) => m.role === 'assistant')
+    expect(assts).toHaveLength(3)
+    expect(assts[0].timestamp).toBe(Date.parse(t1))
+    expect(assts[1].timestamp).toBe(Date.parse(t2))
+    expect(assts[2].timestamp).toBe(Date.parse(t3))
+  })
+
+  it('migrates corrupted 0-00-00- external_ids, dedupes collisions by richness, and uses WeakSet once per DB', () => {
+    const cleanId = '019d3e8f-1234-7000-8000-abcdef012345'
+    const badId = `0-00-00-${cleanId}`
+    const badPath = `C:/x/rollout-2026-12-11T10-00-00-${cleanId}.jsonl`
+    const soleCleanId = '019d3e8f-9999-7000-8000-abcdef012345'
+
+    // Corrupted row with 2 messages collides with clean row with 1 message -> corrupted wins
+    db.run(
+      'INSERT INTO conversations (id, project_id, agent_id, external_id, source_path, title, updated_at, imported_at) ' +
+        "VALUES ('c-bad-rich', ?, 'codex', ?, ?, 'Rich', '2026-12-11T10:00:00.000Z', '2026-12-11T10:00:00.000Z')",
+      [GLOBAL_PROJECT_ID, badId, badPath]
+    )
+    db.run("INSERT INTO messages (id, conversation_id, role, content, sequence) VALUES ('mr1', 'c-bad-rich', 'user', 'hi', 0)")
+    db.run("INSERT INTO messages (id, conversation_id, role, content, sequence) VALUES ('mr2', 'c-bad-rich', 'assistant', 'hello', 1)")
+
+    db.run(
+      'INSERT INTO conversations (id, project_id, agent_id, external_id, source_path, title, updated_at, imported_at) ' +
+        "VALUES ('c-clean-poor', ?, 'codex', ?, ?, 'Poor', '2026-12-11T09:00:00.000Z', '2026-12-11T09:00:00.000Z')",
+      [GLOBAL_PROJECT_ID, cleanId, badPath]
+    )
+    db.run("INSERT INTO messages (id, conversation_id, role, content, sequence) VALUES ('mp1', 'c-clean-poor', 'user', 'hi', 0)")
+
+    // Non-colliding corrupted row
+    db.run(
+      'INSERT INTO conversations (id, project_id, agent_id, external_id, title, imported_at) ' +
+        "VALUES ('c-bad-sole', ?, 'codex', ?, 'Sole', '2026-12-11T10:00:00.000Z')",
+      [GLOBAL_PROJECT_ID, `0-00-00-${soleCleanId}`]
+    )
+    db.run("INSERT INTO messages (id, conversation_id, role, content, sequence) VALUES ('ms1', 'c-bad-sole', 'user', 'sole', 0)")
+
+    const res = sanitizeStoredCodexConversations(db)
+    expect(res.migratedExternalIds).toBe(2)
+    expect(res.deletedConversations).toBe(1)
+    expect(getConversation(db, 'c-bad-rich')?.externalId).toBe(cleanId)
+    expect(getConversation(db, 'c-clean-poor')).toBeNull()
+    expect(getConversation(db, 'c-bad-sole')?.externalId).toBe(soleCleanId)
+
+    // WeakSet prevents re-scanning the same DB without force:true
+    db.run(
+      'INSERT INTO conversations (id, project_id, agent_id, external_id, title, imported_at) ' +
+        "VALUES ('c-later-bad', ?, 'codex', '0-00-00-11112222333344445555666677778888', 'Later', '2026-12-11T10:00:00.000Z')",
+      [GLOBAL_PROJECT_ID]
+    )
+    const skipped = sanitizeStoredCodexConversations(db)
+    expect(skipped.migratedExternalIds).toBeUndefined()
+    expect(getConversation(db, 'c-later-bad')?.externalId).toBe(
+      '0-00-00-11112222333344445555666677778888'
+    )
+
+    const forced = sanitizeStoredCodexConversations(db, { force: true })
+    expect(forced.migratedExternalIds).toBe(1)
+    expect(getConversation(db, 'c-later-bad')?.externalId).toBe('11112222333344445555666677778888')
+  })
+
+  it('cleans Claude XML wrappers and emits tool role for tool_result blocks', () => {
+    expect(
+      cleanClaudeText(
+        '<system-reminder>ignore</system-reminder>\n<command-name>/clear</command-name>\nFix tests'
+      )
+    ).toBe('Fix tests')
+
+    const claudeDir = mkdtempSync(join(tmpdir(), 'cas-cl-tool-'))
+    const p = join(claudeDir, 'sess.jsonl')
+    writeFileSync(
+      p,
+      [
+        JSON.stringify({
+          type: 'user',
+          cwd: projectDir,
+          timestamp: '2026-12-11T10:00:00.000Z',
+          message: { role: 'user', content: '<system-reminder>noise</system-reminder>\nRun suite' }
+        }),
+        JSON.stringify({
+          type: 'user',
+          cwd: projectDir,
+          timestamp: '2026-12-11T10:00:02.000Z',
+          message: { role: 'user', content: [{ type: 'tool_result', content: 'all green' }] }
+        })
+      ].join('\n') + '\n',
+      'utf8'
+    )
+    const conv = loadClaudeSession(p)
+    expect(conv.messages).toHaveLength(2)
+    expect(conv.messages[0].role).toBe('user')
+    expect(conv.messages[0].parts?.[0].text).toBe('Run suite')
+    expect(conv.messages[1].role).toBe('tool')
+    expect(conv.messages[1].parts?.[0].text).toContain('all green')
+  })
+
+  it('rebindGlobalConversations picks longest matching project root', () => {
+    const nestedDir = join(projectDir, 'packages', 'sub')
+    mkdirSync(nestedDir, { recursive: true })
+    const nestedProjectId = createProject(db, { name: 'sub', rootPath: nestedDir }).id
+
+    const cRoot = importConversation(db, GLOBAL_PROJECT_ID, 'codex', {
+      externalId: 'rebind-root',
+      title: 'root',
+      sourcePath: 'C:/tmp/r.jsonl',
+      cwd: join(projectDir, 'src'),
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'in root' }], sequence: 0 }]
+    }).conversationId!
+    const cSub = importConversation(db, GLOBAL_PROJECT_ID, 'codex', {
+      externalId: 'rebind-sub',
+      title: 'sub',
+      sourcePath: 'C:/tmp/s.jsonl',
+      cwd: join(nestedDir, 'src'),
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'in sub' }], sequence: 0 }]
+    }).conversationId!
+    const cOut = importConversation(db, GLOBAL_PROJECT_ID, 'codex', {
+      externalId: 'rebind-out',
+      title: 'out',
+      sourcePath: 'C:/tmp/o.jsonl',
+      cwd: 'D:/unrelated/dir',
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'outside' }], sequence: 0 }]
+    }).conversationId!
+
+    expect(rebindGlobalConversations(db)).toBe(2)
+    expect(getConversation(db, cRoot)?.projectId).toBe(projectId)
+    expect(getConversation(db, cSub)?.projectId).toBe(nestedProjectId)
+    expect(getConversation(db, cOut)?.projectId).toBe(GLOBAL_PROJECT_ID)
+  })
+
+  it('refreshSingleConversation updates changed files and handles missing sources gracefully', () => {
+    const chome = mkdtempSync(join(tmpdir(), 'cas-ref-'))
+    const id = 'bbbb2222cccc3333dddd4444eeee5555'
+    const p = join(chome, `rollout-2026-12-11T10-00-00-${id}.jsonl`)
+    const line1 = JSON.stringify({ timestamp: '2026-12-11T10:00:00.000Z', type: 'session_meta', payload: { id, cwd: projectDir } })
+    const line2 = JSON.stringify({ timestamp: '2026-12-11T10:00:01.000Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'first' }] } })
+    writeFileSync(p, `${line1}\n${line2}\n`, 'utf8')
+
+    const initial = loadCodexThread(p)
+    const convId = importConversation(db, projectId, 'codex', initial).conversationId!
+    expect(listMessages(db, convId)).toHaveLength(1)
+
+    // Append a new message and bump mtime
+    const line3 = JSON.stringify({ timestamp: '2026-12-11T10:00:05.000Z', type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'second' }] } })
+    writeFileSync(p, `${line1}\n${line2}\n${line3}\n`, 'utf8')
+    const future = new Date(Date.now() + 10_000)
+    utimesSync(p, future, future)
+
+    const r1 = refreshSingleConversation(db, convId)
+    expect(r1.refreshed).toBe(true)
+    expect(r1.updated).toBe(true)
+    expect(listMessages(db, convId)).toHaveLength(2)
+
+    // Missing source file returns gracefully
+    const missingId = importConversation(db, projectId, 'codex', {
+      externalId: 'missing-ext',
+      title: 'missing',
+      sourcePath: join(chome, 'does-not-exist.jsonl'),
+      cwd: projectDir,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'old' }], sequence: 0 }]
+    }).conversationId!
+    const rMissing = refreshSingleConversation(db, missingId)
+    expect(rMissing.refreshed).toBe(false)
+    expect(rMissing.reason).toBe('missing-source')
+  })
+
+  it('prevents infinite re-parse for empty files and mtimeMs > lastMessageTs', () => {
+    const chome = mkdtempSync(join(tmpdir(), 'cas-noreparse-'))
+    const ymd = join(chome, 'sessions', '2026', '12', '11')
+    mkdirSync(ymd, { recursive: true })
+    const cacheFile = join(chome, 'scan-cache.json')
+
+    // 1) Empty session (0 messages)
+    const emptyId = 'eeee0000111122223333444455556666'
+    writeFileSync(
+      join(ymd, `rollout-2026-12-11T10-00-00-${emptyId}.jsonl`),
+      JSON.stringify({ timestamp: '2026-12-11T10:00:00.000Z', type: 'session_meta', payload: { id: emptyId, cwd: projectDir } }) + '\n',
+      'utf8'
+    )
+
+    // 2) Normal session whose mtimeMs is far newer than its last message timestamp
+    const oldTsId = 'ffff0000111122223333444455556666'
+    const oldTsPath = join(ymd, `rollout-2026-12-11T10-00-00-${oldTsId}.jsonl`)
+    writeFileSync(
+      oldTsPath,
+      [
+        JSON.stringify({ timestamp: '2025-01-01T00:00:00.000Z', type: 'session_meta', payload: { id: oldTsId, cwd: projectDir } }),
+        JSON.stringify({ timestamp: '2025-01-01T00:00:01.000Z', type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hello' }] } })
+      ].join('\n') + '\n',
+      'utf8'
+    )
+
+    const opts = {
+      codexHome: chome,
+      zcodeHome: join(chome, 'no-z'),
+      claudeHome: join(chome, 'no-cl'),
+      antigravityHome: join(chome, 'no-agy'),
+      deepseekHarnessHome: join(chome, 'no-dsh'),
+      scanCachePath: cacheFile,
+      minIntervalMs: 0
+    }
+    const r1 = syncRecentFromSources(db, opts)
+    expect(r1.imported).toBe(1)
+    expect(r1.skipped).toBe(1) // empty session
+
+    // Second sync tick must skip BOTH without re-parsing
+    const r2 = syncRecentFromSources(db, opts)
+    expect(r2.imported).toBe(0)
+    expect(r2.updated).toBe(0)
+    expect(r2.skipped).toBe(2)
+
+    const persisted = loadScanCacheFile(cacheFile)
+    expect(persisted[oldTsPath]?.parsedParser).toBe(PARSER_VERSION)
+    // No leftover .tmp files from atomic cache write
+    expect(readdirSync(chome).some((f) => f.endsWith('.tmp'))).toBe(false)
+  })
+
+  it('saveScanCacheFile writes atomically without leaving temp files', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cas-cache-'))
+    const file = join(dir, 'nested', 'scan-cache.json')
+    saveScanCacheFile(file, { 'a.jsonl': { mtimeMs: 123, size: 45, cwd: projectDir } })
+    expect(loadScanCacheFile(file)['a.jsonl']).toEqual({ mtimeMs: 123, size: 45, cwd: projectDir })
+    expect(readdirSync(join(dir, 'nested'))).toEqual(['scan-cache.json'])
+  })
+
+  it('supports multi-word FTS5, punctuation safety, title search, cwdPrefix, dedupe_by_conversation, and content_json-safe snippets', () => {
+    expect(tokenizeSearchQuery('oauth AND "callback": (retry)!')).toEqual(['oauth', 'callback', 'retry'])
+    expect(tokenizeSearchQuery('"":;()*')).toEqual([])
+    expect(
+      extractCleanSnippetText(
+        '{"parts":[{"type":"text","text":"Clean extracted text"}]}',
+        '{"parts":[{"type":"text","text":"Clean extracted text"}]}'
+      )
+    ).toBe('Clean extracted text')
+
+    importConversation(db, GLOBAL_PROJECT_ID, 'codex', {
+      externalId: 'srch-title',
+      title: 'Kubernetes Deployment Runbook',
+      sourcePath: 'C:/tmp/k.jsonl',
+      cwd: 'C:/repo/infra',
+      messages: [
+        { role: 'user', parts: [{ type: 'text', text: 'check cluster status' }], sequence: 0 }
+      ]
+    })
+    importConversation(db, GLOBAL_PROJECT_ID, 'claude-code', {
+      externalId: 'srch-multi',
+      title: 'Auth discussion',
+      sourcePath: 'C:/tmp/a.jsonl',
+      cwd: 'C:/repo/app',
+      messages: [
+        {
+          role: 'assistant',
+          parts: [{ type: 'text', text: 'First we validate oauth tokens, later we handle callback errors.' }],
+          sequence: 0
+        },
+        {
+          role: 'assistant',
+          parts: [{ type: 'text', text: 'Second mention of oauth and callback retry logic.' }],
+          sequence: 1
+        }
+      ]
+    })
+
+    // Non-adjacent multi-word + punctuation/operators never crash FTS5
+    const multi = searchMessages(db, {
+      query: '"oauth" AND callback!',
+      dedupe_by_conversation: true
+    })
+    expect(multi).toHaveLength(1)
+    expect(multi[0].externalId).toBe('srch-multi')
+
+    // Pure punctuation returns empty cleanly
+    expect(searchMessages(db, { query: '""()*:;' })).toEqual([])
+
+    // Title search finds conversation even when body doesn't repeat title
+    const titleHits = searchMessages(db, { query: 'Kubernetes Runbook' })
+    expect(titleHits).toHaveLength(1)
+    expect(titleHits[0].externalId).toBe('srch-title')
+
+    // cwdPrefix restricts results
+    expect(searchMessages(db, { query: 'oauth callback', cwdPrefix: 'C:/repo/infra' })).toHaveLength(0)
+    expect(searchMessages(db, { query: 'oauth callback', cwdPrefix: 'C:/repo/app', dedupe_by_conversation: true })).toHaveLength(1)
+  })
+
+  it('resume-pack tailors targetAgent, pre-fills conversation_id, injects user memories, and enriches handoffs', () => {
+    saveUserMemory(db, {
+      category: 'communication',
+      title: '语言偏好',
+      content: '请默认使用简体中文回复。'
+    })
+    recordDecision(db, { projectId, title: 'Use atomic writes' })
+    createTask(db, { projectId, title: 'Verify v1.1.0 upgrade' })
+    const convId = importConversation(db, projectId, 'codex', {
+      externalId: 'pack-v11',
+      title: 'Upgrade v1.1.0',
+      sourcePath: 'C:/tmp/pack-v11.jsonl',
+      cwd: projectDir,
+      messages: [
+        { role: 'user', parts: [{ type: 'text', text: 'let us ship v1.1.0' }], sequence: 0 },
+        { role: 'assistant', parts: [{ type: 'text', text: 'done coding' }], sequence: 1 }
+      ]
+    }).conversationId!
+
+    const pack = buildResumeContextPack(db, {
+      conversationId: convId,
+      targetAgent: 'claude-code'
+    })
+    expect(pack.targetAgent).toBe('claude-code')
+    expect(pack.markdown).toContain('移交目标：claude-code')
+    expect(pack.markdown).toContain(`get_conversation({ conversation_id: "${convId}" })`)
+    expect(pack.markdown).toContain('请默认使用简体中文回复。')
+
+    const handoff = createHandoffFromConversation(db, {
+      conversationId: convId,
+      projectId,
+      toAgent: 'claude-code',
+      gitSummary: { isRepo: true, branch: 'feat/v1.1', clean: false, changedFiles: ['a.ts'] }
+    })
+    expect(handoff.summary).toContain('feat/v1.1')
+    expect(handoff.summary).toContain('Use atomic writes')
+    expect(handoff.nextStepsJson).toContain('Verify v1.1.0 upgrade')
+    expect(handoff.sourceConversationId).toBe(convId)
   })
 })

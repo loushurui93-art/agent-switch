@@ -5,9 +5,8 @@
  * project root.
  */
 
-import { randomUUID } from 'node:crypto'
-import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { readFileSync, statSync } from 'node:fs'
 import type { Db } from '@agent-switch/database'
 import { nowIso } from '@agent-switch/shared'
 import { logAudit, type ActorType } from './audit'
@@ -41,18 +40,28 @@ const FILE_EVENT_SELECT =
   'SELECT id, project_id AS "projectId", relative_path AS "relativePath", event_type AS "eventType", ' +
   'agent_id AS "agentId", content_hash AS "contentHash", note, timestamp FROM file_events'
 
+/** Maximum file size (10 MiB) read into memory for SHA-256 hashing. */
+export const MAX_HASH_BYTES = 10 * 1024 * 1024
+
 export function reportFileChange(db: Db, input: ReportFileChangeInput): FileEventRow {
   const root = projectRoot(db, input.projectId)
   const rel = input.relativePath.replace(/\\/g, '/').replace(/^\.\//, '')
   // Reject traversal before touching the filesystem (guide §15.2)
   const abs = resolveWithin(root, rel)
-  void abs
 
   const id = randomUUID()
   const now = nowIso()
   let hash: string | null = null
-  if (input.eventType !== 'unlink' && existsSync(abs)) {
-    hash = createHash('sha256').update(readFileSync(abs)).digest('hex')
+  if (input.eventType !== 'unlink') {
+    try {
+      const st = statSync(abs)
+      if (st.isFile() && st.size <= MAX_HASH_BYTES) {
+        hash = createHash('sha256').update(readFileSync(abs)).digest('hex')
+      }
+    } catch {
+      /* file vanished, unreadable, or locked — record event without hash */
+      hash = null
+    }
   }
 
   db.run(

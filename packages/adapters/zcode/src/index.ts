@@ -19,12 +19,19 @@ import {
   GLOBAL_SERVER_NAME,
   agentsMdContent,
   applyWrite,
+  buildRulesFile,
+  compareMcpEntry,
+  inspectJsonMcpEntry,
   isLegacyServerKey,
+  isPlainObject,
   legacyServerNameFor,
   planWrite,
+  safeParseJson,
   serverNameFor,
   type AgentAdapter,
+  type ExpectedMcpConfig,
   type GeneratedFile,
+  type InspectedMcpEntry,
   type McpConfigStatus,
   type McpServerConfig,
   type WritePlan
@@ -37,29 +44,73 @@ export interface ZcodePaths {
   home?: string
 }
 
-function safeParseJson(text: string): Record<string, unknown> | null {
-  try {
-    const v = JSON.parse(text)
-    return typeof v === 'object' && v !== null ? (v as Record<string, unknown>) : null
-  } catch {
-    return null
-  }
-}
-
 function userConfigPath(home: string): string {
   return join(home, 'cli', 'config.json')
 }
 
-function readServers(configPath: string): Record<string, unknown> | undefined {
-  if (!existsSync(configPath)) return undefined
-  const parsed = safeParseJson(readFileSync(configPath, 'utf8'))
-  return (parsed?.mcp as Record<string, unknown> | undefined)?.servers as
-    | Record<string, unknown>
-    | undefined
-}
-
 export function createZcodeAdapter(paths: ZcodePaths = {}): AgentAdapter {
   const home = paths.home ?? join(homedir(), '.zcode')
+
+  function readConfigState(): {
+    path: string
+    exists: boolean
+    parsed: Record<string, unknown> | null
+    mcp: Record<string, unknown> | undefined
+    servers: Record<string, unknown> | undefined
+    error?: string
+  } {
+    const p = userConfigPath(home)
+    if (!existsSync(p)) {
+      return { path: p, exists: false, parsed: null, mcp: undefined, servers: undefined }
+    }
+    const parsed = safeParseJson(readFileSync(p, 'utf8'))
+    if (!parsed) {
+      return {
+        path: p,
+        exists: true,
+        parsed: null,
+        mcp: undefined,
+        servers: undefined,
+        error: `${p} is not a valid JSON object`
+      }
+    }
+    if (parsed.mcp !== undefined && !isPlainObject(parsed.mcp)) {
+      return {
+        path: p,
+        exists: true,
+        parsed,
+        mcp: undefined,
+        servers: undefined,
+        error: `${p} has a non-object mcp field`
+      }
+    }
+    const mcp = parsed.mcp as Record<string, unknown> | undefined
+    if (mcp?.servers !== undefined && !isPlainObject(mcp.servers)) {
+      return {
+        path: p,
+        exists: true,
+        parsed,
+        mcp,
+        servers: undefined,
+        error: `${p} has a non-object mcp.servers field`
+      }
+    }
+    return {
+      path: p,
+      exists: true,
+      parsed,
+      mcp,
+      servers: mcp?.servers as Record<string, unknown> | undefined
+    }
+  }
+
+  function inspectMcpConfig(): InspectedMcpEntry {
+    const state = readConfigState()
+    if (state.error) {
+      return { exists: true, valid: false, error: state.error }
+    }
+    return inspectJsonMcpEntry(state.servers?.[GLOBAL_SERVER_NAME])
+  }
 
   return {
     id: 'zcode',
@@ -70,30 +121,63 @@ export function createZcodeAdapter(paths: ZcodePaths = {}): AgentAdapter {
     },
 
     rulesFile(projectRoot: string): GeneratedFile {
-      return {
-        path: join(projectRoot, 'AGENTS.md'),
-        content: agentsMdContent(projectRoot.split(/[\\/]/).pop() || 'project'),
-        description: 'Shared agent rules (ZCode reads AGENTS.md natively)'
-      }
+      return buildRulesFile(
+        join(projectRoot, 'AGENTS.md'),
+        agentsMdContent(projectRoot.split(/[\\/]/).pop() || 'project'),
+        'Shared agent rules (ZCode reads AGENTS.md natively)'
+      )
     },
 
-    mcpConfigStatus(): McpConfigStatus {
-      const p = userConfigPath(home)
-      const servers = readServers(p)
-      const entry = servers?.[GLOBAL_SERVER_NAME] as Record<string, unknown> | undefined
-      const env = entry?.env as Record<string, unknown> | undefined
-      const isGlobal =
-        Boolean(entry) && !env?.AGENT_SWITCH_PROJECT_ID && !env?.CAS_PROJECT_ID
-      const legacyKeys = Object.keys(servers ?? {}).filter((k) => isLegacyServerKey(k))
-      const detail =
-        legacyKeys.length > 0
-          ? `检测到 ${legacyKeys.length} 条旧版配置，重新配置将自动合并清理`
-          : undefined
+    inspectMcpConfig,
+
+    mcpConfigStatus(
+      _projectRoot?: string,
+      _projectId?: string,
+      expected?: ExpectedMcpConfig
+    ): McpConfigStatus {
+      const state = readConfigState()
+      if (state.error) {
+        return {
+          configured: false,
+          path: state.path,
+          shadowed: false,
+          needsRepair: true,
+          detail: state.error
+        }
+      }
+
+      const inspected = inspectJsonMcpEntry(state.servers?.[GLOBAL_SERVER_NAME])
+      const env = inspected.env
+      const isLegacyProjectScoped =
+        inspected.exists && Boolean(env?.AGENT_SWITCH_PROJECT_ID || env?.CAS_PROJECT_ID)
+      const isGlobal = inspected.exists && inspected.valid && !isLegacyProjectScoped
+      const mismatches = isGlobal ? compareMcpEntry(inspected, expected) : []
+
+      const legacyKeys = Object.keys(state.servers ?? {}).filter((k) => isLegacyServerKey(k))
+      const hints: string[] = []
+      let needsRepair = false
+
+      if (inspected.exists && !inspected.valid) {
+        needsRepair = true
+        hints.push(inspected.error ?? 'MCP 配置条目无效，建议重新配置修复')
+      } else if (isLegacyProjectScoped) {
+        needsRepair = true
+        hints.push('检测到旧版单项目绑定条目，重新配置将升级为全局模式')
+      } else if (mismatches.length > 0) {
+        needsRepair = true
+        hints.push(`MCP 配置路径或参数不匹配（${mismatches.join(', ')}），建议重新配置修复`)
+      }
+
+      if (legacyKeys.length > 0) {
+        hints.push(`检测到 ${legacyKeys.length} 条旧版配置，重新配置将自动合并清理`)
+      }
+
       return {
         configured: isGlobal,
-        path: p,
+        path: state.path,
         shadowed: false,
-        detail
+        needsRepair: needsRepair || undefined,
+        detail: hints.join('；') || undefined
       }
     },
 
@@ -109,7 +193,17 @@ export function createZcodeAdapter(paths: ZcodePaths = {}): AgentAdapter {
       }
 
       const root = parsed ?? {}
+      if (root.mcp !== undefined && !isPlainObject(root.mcp)) {
+        throw new Error(
+          `${abs} has a non-object mcp field; fix or remove it manually before configuring MCP`
+        )
+      }
       const mcp = (root.mcp as Record<string, unknown> | undefined) ?? {}
+      if (mcp.servers !== undefined && !isPlainObject(mcp.servers)) {
+        throw new Error(
+          `${abs} has a non-object mcp.servers field; fix or remove it manually before configuring MCP`
+        )
+      }
       const servers = { ...((mcp.servers as Record<string, unknown> | undefined) ?? {}) }
       for (const k of Object.keys(servers)) {
         if (isLegacyServerKey(k)) delete servers[k]
@@ -140,10 +234,10 @@ export function createZcodeAdapter(paths: ZcodePaths = {}): AgentAdapter {
       const abs = userConfigPath(home)
       if (!existsSync(abs)) return
       const parsed = safeParseJson(readFileSync(abs, 'utf8'))
-      if (!parsed) return
-      const mcp = parsed.mcp as Record<string, unknown> | undefined
-      const servers = mcp?.servers as Record<string, unknown> | undefined
-      if (!servers) return
+      if (!parsed || !isPlainObject(parsed.mcp)) return
+      const mcp = parsed.mcp
+      if (!isPlainObject(mcp.servers)) return
+      const servers = mcp.servers
 
       const nextServers = { ...servers }
       let changed = false

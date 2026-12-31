@@ -1,8 +1,18 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  truncateSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { createDatabase, type Db } from '@agent-switch/database'
+import { GLOBAL_PROJECT_ID } from '@agent-switch/shared'
 import {
   createProject,
   removeProject,
@@ -17,6 +27,15 @@ import {
   listTasks,
   createRichHandoff,
   buildWorkBriefing,
+  recordDecision,
+  listDecisions,
+  updateDecisionStatus,
+  saveUserMemory,
+  listUserMemories,
+  deleteUserMemory,
+  formatUserMemoryMarkdown,
+  reportFileChange,
+  MAX_HASH_BYTES,
   resolveWithin,
   APP_DIR_NAME
 } from '../src'
@@ -59,11 +78,30 @@ describe('projects', () => {
     expect(readContext(db, p2, 'overview').content).toBe('# my own overview\n')
   })
 
-  it('removing a project un-manages it but keeps files on disk', () => {
+  it('removing a project un-manages it, cleans orphans, and keeps files on disk', () => {
     const id = createProject(db, { name: 'demo', rootPath: root }).id
+    db.run(
+      'INSERT INTO conversations (id, project_id, agent_id, title, imported_at) VALUES (?, ?, ?, ?, ?)',
+      ['c_orphan', id, 'codex', 'Orphaned chat', '2026-12-20T00:00:00.000Z']
+    )
+    db.run(
+      'INSERT INTO file_events (id, project_id, relative_path, event_type, timestamp) VALUES (?, ?, ?, ?, ?)',
+      ['fe_1', id, 'src/a.ts', 'change', '2026-12-20T00:00:00.000Z']
+    )
+    db.run(
+      'INSERT INTO sync_states (id, project_id, kind, updated_at) VALUES (?, ?, ?, ?)',
+      ['ss_1', id, 'conv', '2026-12-20T00:00:00.000Z']
+    )
     removeProject(db, id)
     expect(listProjects(db)).toHaveLength(0)
     expect(existsSync(join(root, APP_DIR_NAME, 'manifest.json'))).toBe(true)
+    const conv = db.get<{ projectId: string }>(
+      'SELECT project_id AS "projectId" FROM conversations WHERE id = ?',
+      ['c_orphan']
+    )
+    expect(conv?.projectId).toBe(GLOBAL_PROJECT_ID)
+    expect(db.all('SELECT id FROM file_events WHERE project_id = ?', [id])).toHaveLength(0)
+    expect(db.all('SELECT id FROM sync_states WHERE project_id = ?', [id])).toHaveLength(0)
   })
 
   it('rejects a root path that is not a directory', () => {
@@ -314,10 +352,170 @@ describe('rich handoff & work briefing', () => {
   })
 })
 
+describe('user memory', () => {
+  it('supports CRUD, filtering and markdown formatting', () => {
+    const m1 = saveUserMemory(db, {
+      category: 'coding',
+      title: '注释',
+      content: '核心逻辑使用简明注释',
+      sortOrder: 1
+    })
+    const m2 = saveUserMemory(db, {
+      category: 'communication',
+      content: '回答保持简洁',
+      enabled: false
+    })
+    expect(m1.enabled).toBe(true)
+    expect(m2.enabled).toBe(false)
+
+    const updated = saveUserMemory(db, {
+      id: m1.id,
+      category: 'coding',
+      title: '注释风格',
+      content: '使用中文简明注释'
+    })
+    expect(updated.id).toBe(m1.id)
+    expect(updated.createdAt).toBe(m1.createdAt)
+    expect(updated.enabled).toBe(true)
+
+    expect(listUserMemories(db)).toHaveLength(2)
+    expect(listUserMemories(db, { enabledOnly: true })).toHaveLength(1)
+    expect(listUserMemories(db, { category: 'coding' })).toHaveLength(1)
+
+    const md = formatUserMemoryMarkdown(listUserMemories(db))
+    expect(md).toContain('### 编码规范')
+    expect(md).toContain('**注释风格**：使用中文简明注释')
+    expect(md).not.toContain('回答保持简洁')
+
+    expect(deleteUserMemory(db, m2.id)).toBe(true)
+    expect(deleteUserMemory(db, m2.id)).toBe(false)
+  })
+})
+
+describe('decisions', () => {
+  it('prevents same-day slug collision and manages active/superseded lifecycle', () => {
+    const id = createProject(db, { name: 'demo', rootPath: root }).id
+    const d1 = recordDecision(db, {
+      projectId: id,
+      title: 'Use SQLite',
+      summary: 'First choice'
+    })
+    const d2 = recordDecision(db, {
+      projectId: id,
+      title: 'Use SQLite',
+      summary: 'Second choice'
+    })
+    expect(d1.status).toBe('active')
+    expect(d1.relativePath).not.toBe(d2.relativePath)
+    expect(existsSync(join(root, d1.relativePath!))).toBe(true)
+    expect(existsSync(join(root, d2.relativePath!))).toBe(true)
+
+    const superseded = updateDecisionStatus(db, id, d1.id, 'superseded')
+    expect(superseded.status).toBe('superseded')
+    expect(listDecisions(db, id)).toHaveLength(1)
+    expect(listDecisions(db, id)[0].id).toBe(d2.id)
+    expect(listDecisions(db, id, { includeSuperseded: true })).toHaveLength(2)
+  })
+})
+
+describe('briefing with memory & targetAgent', () => {
+  it('injects enabled user memories, targetAgent, and excludes superseded decisions', async () => {
+    const id = createProject(db, { name: 'demo', rootPath: root }).id
+    saveUserMemory(db, {
+      category: 'tools',
+      title: 'Package manager',
+      content: 'Use pnpm'
+    })
+    saveUserMemory(db, {
+      category: 'other',
+      content: 'Disabled preference',
+      enabled: false
+    })
+    const oldDec = recordDecision(db, { projectId: id, title: 'Old Decision' })
+    recordDecision(db, { projectId: id, title: 'Active Decision' })
+    updateDecisionStatus(db, id, oldDec.id, 'superseded')
+
+    const b = await buildWorkBriefing(db, {
+      projectId: id,
+      targetAgent: 'claude-code',
+      gitStatus: {
+        isRepo: false,
+        branch: null,
+        headSha: null,
+        clean: true,
+        changedFiles: [],
+        recentCommits: []
+      }
+    })
+    expect(b.targetAgent).toBe('claude-code')
+    expect(b.userMemories).toHaveLength(1)
+    expect(b.briefingMarkdown).toContain('目标工具')
+    expect(b.briefingMarkdown).toContain('claude-code')
+    expect(b.briefingMarkdown).toContain('个人全局偏好（跨项目记忆）')
+    expect(b.briefingMarkdown).toContain('Use pnpm')
+    expect(b.briefingMarkdown).not.toContain('Disabled preference')
+    expect(b.briefingMarkdown).toContain('Active Decision')
+    expect(b.briefingMarkdown).not.toContain('Old Decision')
+  })
+})
+
+describe('reportFileChange', () => {
+  it('hashes small regular files and skips missing, directory, and oversized files', () => {
+    const id = createProject(db, { name: 'demo', rootPath: root }).id
+    const small = join(root, 'small.txt')
+    writeFileSync(small, 'hello')
+    const evSmall = reportFileChange(db, {
+      projectId: id,
+      relativePath: 'small.txt',
+      eventType: 'change'
+    })
+    expect(evSmall.contentHash).toMatch(/^[0-9a-f]{64}$/)
+
+    const evMissing = reportFileChange(db, {
+      projectId: id,
+      relativePath: 'missing.txt',
+      eventType: 'change'
+    })
+    expect(evMissing.contentHash).toBeNull()
+
+    const sub = join(root, 'subdir')
+    mkdirSync(sub)
+    const evDir = reportFileChange(db, {
+      projectId: id,
+      relativePath: 'subdir',
+      eventType: 'add'
+    })
+    expect(evDir.contentHash).toBeNull()
+
+    const huge = join(root, 'huge.bin')
+    closeSync(openSync(huge, 'w'))
+    truncateSync(huge, MAX_HASH_BYTES + 1)
+    const evHuge = reportFileChange(db, {
+      projectId: id,
+      relativePath: 'huge.bin',
+      eventType: 'add'
+    })
+    expect(evHuge.contentHash).toBeNull()
+  })
+})
+
 describe('path safety', () => {
-  it('rejects traversal outside the project root', () => {
+  it('rejects traversal and sibling-prefix escapes outside the project root', () => {
     expect(() => resolveWithin(root, '../escape.txt')).toThrow(/escapes/)
+    expect(() => resolveWithin(root, '..')).toThrow(/escapes/)
     expect(() => resolveWithin(root, 'a/../../escape')).toThrow(/escapes/)
+    expect(() => resolveWithin(root, `${root}-evil/secret.txt`)).toThrow(/escapes/)
+    expect(() => resolveWithin(root, resolve(tmpdir(), 'outside.txt'))).toThrow(/escapes/)
+    expect(resolveWithin(root, '.')).toBe(resolve(root))
+    expect(resolveWithin(root, '')).toBe(resolve(root))
+    expect(resolveWithin(root, '..notes.md')).toBe(join(root, '..notes.md'))
     expect(resolveWithin(root, 'nested/file.md')).toBe(join(root, 'nested', 'file.md'))
+    if (process.platform === 'win32') {
+      expect(resolveWithin(root.toLowerCase(), 'nested\\file.md').toLowerCase()).toBe(
+        join(root, 'nested', 'file.md').toLowerCase()
+      )
+      const otherDrive = root[0]?.toUpperCase() === 'C' ? 'D:\\other.txt' : 'C:\\other.txt'
+      expect(() => resolveWithin(root, otherDrive)).toThrow(/escapes/)
+    }
   })
 })

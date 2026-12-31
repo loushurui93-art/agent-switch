@@ -1,15 +1,15 @@
 /**
  * In-app updates via electron-updater against GitHub Releases. Packaged
- * builds only — `pnpm dev` never checks. electron-builder emits the
- * latest.yml + blockmap alongside the installer on tagged CI builds.
+ * builds only — `pnpm dev` / unpackaged runs return a friendly message without
+ * crashing. electron-builder emits `latest.yml` + blockmap alongside the
+ * installer on tagged CI builds.
  *
- * Flow: 检查更新 → notify 'available' → user confirms 下载 → background download
- * (with percent) → "重启并安装" (quitAndInstall). All handlers return the
- * standard IpcResult envelope; the renderer polls update:state while downloading.
+ * State changes are pushed live to renderer windows via `update:stateChanged`.
  */
 
-import { app, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { markQuitting } from './index'
+import { stopMonitors } from './files'
 
 export type UpdateState =
   | { phase: 'idle' }
@@ -23,8 +23,17 @@ export type UpdateState =
 let lastState: UpdateState = { phase: 'idle' }
 let wired = false
 
+function broadcastState(s: UpdateState): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+      win.webContents.send('update:stateChanged', s)
+    }
+  }
+}
+
 function setState(s: UpdateState): void {
   lastState = s
+  broadcastState(s)
 }
 
 export function releaseUrlFor(version: string): string {
@@ -51,7 +60,8 @@ function ok<T>(data: T): { ok: true; data: T } {
 }
 
 function err(e: unknown): { ok: false; error: { code: string; message: string } } {
-  return { ok: false, error: { code: 'UPDATE_ERROR', message: String(e) } }
+  const msg = e instanceof Error ? e.message : String(e)
+  return { ok: false, error: { code: 'UPDATE_ERROR', message: msg } }
 }
 
 /** Minimal surface of electron-updater's autoUpdater we rely on. */
@@ -65,8 +75,7 @@ interface ElectronUpdaterLike {
 
 /**
  * Resolve electron-updater's autoUpdater across CJS/ESM interop shapes
- * (v0.2.2/v0.2.3 lesson: under an ESM main bundle the named export can hide
- * behind `default`).
+ * (under an ESM main bundle the named export can hide behind `default`).
  */
 async function loadAutoUpdater(): Promise<ElectronUpdaterLike> {
   const mod = (await import('electron-updater')) as unknown as {
@@ -74,7 +83,7 @@ async function loadAutoUpdater(): Promise<ElectronUpdaterLike> {
     default?: { autoUpdater?: ElectronUpdaterLike }
   }
   const autoUpdater = mod.autoUpdater ?? mod.default?.autoUpdater
-  if (!autoUpdater) throw new Error('electron-updater module did not expose autoUpdater')
+  if (!autoUpdater) throw new Error('更新组件加载失败，请稍后重试或前往发布页手动下载')
   return autoUpdater
 }
 
@@ -99,8 +108,9 @@ function wireEvents(autoUpdater: ElectronUpdaterLike): void {
       version: String(info?.version ?? (lastState as { version?: string }).version ?? '')
     })
   })
-  autoUpdater.on('error', (err) => {
-    setState({ phase: 'error', message: String(err) })
+  autoUpdater.on('error', (e) => {
+    const msg = e instanceof Error ? e.message : String(e)
+    setState({ phase: 'error', message: `检查或下载更新失败：${msg}` })
   })
 }
 
@@ -112,10 +122,19 @@ export function registerUpdaterIpc(): void {
   ipcMain.handle('update:state', () => ok(lastState))
 
   ipcMain.handle('update:check', async () => {
+    if (!app.isPackaged) {
+      const s: UpdateState = { phase: 'up-to-date', version: app.getVersion() }
+      setState(s)
+      return ok(s)
+    }
+    if (
+      lastState.phase === 'checking' ||
+      lastState.phase === 'downloading' ||
+      lastState.phase === 'downloaded'
+    ) {
+      return ok(lastState)
+    }
     try {
-      if (lastState.phase === 'downloading' || lastState.phase === 'downloaded') {
-        return ok(lastState)
-      }
       setState({ phase: 'checking' })
       const autoUpdater = await loadAutoUpdater()
       autoUpdater.autoDownload = false // ask user before downloading
@@ -138,23 +157,33 @@ export function registerUpdaterIpc(): void {
       setState(s)
       return ok(s)
     } catch (e) {
-      const s: UpdateState = { phase: 'error', message: String(e) }
+      const msg = e instanceof Error ? e.message : String(e)
+      const s: UpdateState = { phase: 'error', message: `检查更新失败：${msg}` }
       setState(s)
-      return err(e)
+      return err(msg)
     }
   })
 
   ipcMain.handle('update:download', async () => {
-    try {
-      if (lastState.phase === 'downloading' || lastState.phase === 'downloaded') {
-        return ok(lastState)
+    if (!app.isPackaged) {
+      const s: UpdateState = {
+        phase: 'error',
+        message: '当前为开发模式，不支持自动下载更新，请前往发布页下载安装包'
       }
+      setState(s)
+      return ok(s)
+    }
+    if (lastState.phase === 'downloading' || lastState.phase === 'downloaded') {
+      return ok(lastState)
+    }
+    try {
       const autoUpdater = await loadAutoUpdater()
       autoUpdater.autoDownload = false
       wireEvents(autoUpdater)
 
       let targetVersion = lastState.phase === 'available' ? lastState.version : ''
       if (!targetVersion) {
+        setState({ phase: 'checking' })
         const result = (await autoUpdater.checkForUpdates()) as {
           updateInfo?: { version?: string }
         } | null
@@ -171,13 +200,15 @@ export function registerUpdaterIpc(): void {
       const next: UpdateState = { phase: 'downloading', version: targetVersion, percent: 0 }
       setState(next)
       void autoUpdater.downloadUpdate().catch((e) => {
-        setState({ phase: 'error', message: String(e) })
+        const msg = e instanceof Error ? e.message : String(e)
+        setState({ phase: 'error', message: `下载更新失败：${msg}` })
       })
       return ok(next)
     } catch (e) {
-      const s: UpdateState = { phase: 'error', message: String(e) }
+      const msg = e instanceof Error ? e.message : String(e)
+      const s: UpdateState = { phase: 'error', message: `下载更新失败：${msg}` }
       setState(s)
-      return err(e)
+      return err(msg)
     }
   })
 
@@ -189,12 +220,21 @@ export function registerUpdaterIpc(): void {
   })
 
   ipcMain.handle('update:install', () => {
+    if (!app.isPackaged) {
+      return ok({ installing: false, message: '当前为开发模式，不支持自动安装更新' })
+    }
     try {
-      const autoUpdaterPromise = loadAutoUpdater()
-      void autoUpdaterPromise.then((autoUpdater) => {
-        markQuitting()
-        autoUpdater.quitAndInstall(false, true) // run installer after quit
-      })
+      void (async () => {
+        try {
+          const autoUpdater = await loadAutoUpdater()
+          markQuitting()
+          await stopMonitors()
+          autoUpdater.quitAndInstall(false, true)
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e)
+          setState({ phase: 'error', message: `启动安装失败：${msg}` })
+        }
+      })()
       return ok({ installing: true })
     } catch (e) {
       return err(e)

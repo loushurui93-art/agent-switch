@@ -1,13 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { ArrowRight, Check, CheckCircle2, FolderOpen, Plug, Sparkles } from 'lucide-react'
-import { api, type AgentsStatus } from '../lib/api'
-import { agentVisual, friendlyError } from '../lib/labels'
+import { api, type AgentsStatus, type DiscoveredWorkspace } from '../lib/api'
+import { AGENT_ORDER, agentVisual, formatRelativeTime, friendlyError } from '../lib/labels'
 
 export default function OnboardingWizard({ onDone }: { onDone: () => void }): React.ReactElement {
   const [step, setStep] = useState<0 | 1>(0)
   const [status, setStatus] = useState<AgentsStatus | null>(null)
   const [connecting, setConnecting] = useState(false)
   const [connectedAny, setConnectedAny] = useState(false)
+  const [discovered, setDiscovered] = useState<DiscoveredWorkspace[]>([])
   const [name, setName] = useState('')
   const [rootPath, setRootPath] = useState('')
   const [busy, setBusy] = useState(false)
@@ -22,7 +23,22 @@ export default function OnboardingWizard({ onDone }: { onDone: () => void }): Re
         /* ignore */
       }
     })()
+    void (async () => {
+      try {
+        setDiscovered(await api.conv.discoverWorkspaces(6))
+      } catch {
+        /* ignore */
+      }
+    })()
   }, [])
+
+  const orderedAgents = useMemo(() => {
+    if (!status) return []
+    const orderMap = new Map<string, number>(AGENT_ORDER.map((id, i) => [id, i]))
+    return [...status.agents].sort(
+      (a, b) => (orderMap.get(a.id) ?? 99) - (orderMap.get(b.id) ?? 99)
+    )
+  }, [status])
 
   const connectAll = async (): Promise<void> => {
     setConnecting(true)
@@ -56,12 +72,12 @@ export default function OnboardingWizard({ onDone }: { onDone: () => void }): Re
     }
   }
 
-  const addProject = async (): Promise<void> => {
-    if (!name.trim() || !rootPath.trim()) return
+  const createProject = async (projName: string, projPath: string): Promise<void> => {
+    if (!projName.trim() || !projPath.trim()) return
     setBusy(true)
     setError(null)
     try {
-      const p = await api.projects.create({ name: name.trim(), rootPath: rootPath.trim() })
+      const p = await api.projects.create({ name: projName.trim(), rootPath: projPath.trim() })
       localStorage.setItem('as.activeProject', p.id)
       localStorage.setItem('as.onboardingDone', '1')
       onDone()
@@ -119,7 +135,7 @@ export default function OnboardingWizard({ onDone }: { onDone: () => void }): Re
             </p>
 
             <div className="mt-5 space-y-2">
-              {status?.agents.map((a) => {
+              {orderedAgents.map((a) => {
                 const v = agentVisual(a.id)
                 return (
                   <div
@@ -128,9 +144,14 @@ export default function OnboardingWizard({ onDone }: { onDone: () => void }): Re
                   >
                     <div className="flex items-center gap-2.5">
                       <span
-                        className="h-2.5 w-2.5 rounded-full"
-                        style={{ backgroundColor: a.installed ? v.dot : 'var(--border-strong)' }}
-                      />
+                        className="flex h-6 w-6 items-center justify-center rounded-md text-[11px] font-semibold"
+                        style={{
+                          backgroundColor: a.installed ? v.softBg : 'var(--bg-subtle)',
+                          color: a.installed ? v.dot : 'var(--text-muted)'
+                        }}
+                      >
+                        {v.monogram}
+                      </span>
                       <span className="text-sm font-medium text-[var(--text-primary)]">
                         {v.label}
                       </span>
@@ -189,7 +210,40 @@ export default function OnboardingWizard({ onDone }: { onDone: () => void }): Re
               这样软件就能把同一个项目的聊天、待办和说明整理在一起。你也可以稍后再添加。
             </p>
 
-            <div className="mt-5 space-y-3">
+            {discovered.length > 0 && (
+              <div className="mt-4 rounded-xl border border-[var(--border)] bg-[var(--bg-canvas)] p-3">
+                <div className="mb-2 text-xs font-medium text-[var(--text-muted)]">
+                  发现你最近用过的文件夹，点一下直接添加：
+                </div>
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  {discovered.map((ws) => (
+                    <button
+                      key={ws.path}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void createProject(ws.name, ws.path)}
+                      title={ws.path}
+                      className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-3 py-2 text-left transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]/40 disabled:opacity-50"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-medium text-[var(--text-primary)]">
+                          {ws.name}
+                        </div>
+                        <div className="truncate text-[10px] text-[var(--text-muted)]">
+                          {ws.count} 条聊天
+                          {ws.lastUpdatedAt ? ` · ${formatRelativeTime(ws.lastUpdatedAt)}` : ''}
+                        </div>
+                      </div>
+                      <span className="shrink-0 text-[11px] font-medium text-[var(--accent)]">
+                        添加
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="mt-4 space-y-3">
               <div className="flex gap-2">
                 <input
                   value={rootPath}
@@ -223,7 +277,7 @@ export default function OnboardingWizard({ onDone }: { onDone: () => void }): Re
 
             <div className="mt-6 flex items-center gap-3">
               <button
-                onClick={() => void addProject()}
+                onClick={() => void createProject(name, rootPath)}
                 disabled={busy || !name.trim() || !rootPath.trim()}
                 className="flex-1 cursor-pointer rounded-xl bg-[var(--accent)] px-4 py-2.5 text-sm font-medium text-[var(--accent-ink)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-40"
               >

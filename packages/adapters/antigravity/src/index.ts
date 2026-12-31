@@ -12,19 +12,26 @@
  *   `~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript*.jsonl`.
  */
 
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import {
   GLOBAL_SERVER_NAME,
   agentsMdContent,
   applyWrite,
+  buildRulesFile,
+  compareMcpEntry,
+  inspectJsonMcpEntry,
   isLegacyServerKey,
+  isPlainObject,
   legacyServerNameFor,
   planWrite,
+  safeParseJson,
   serverNameFor,
   type AgentAdapter,
+  type ExpectedMcpConfig,
   type GeneratedFile,
+  type InspectedMcpEntry,
   type McpConfigStatus,
   type McpServerConfig,
   type WritePlan
@@ -41,15 +48,11 @@ export interface AntigravityPaths {
   configPath?: string
 }
 
-function safeParseJson(text: string): Record<string, unknown> | null {
-  if (text.trim() === '') return {}
+function isExistingDirectory(path: string): boolean {
   try {
-    const v = JSON.parse(text)
-    return typeof v === 'object' && v !== null && !Array.isArray(v)
-      ? (v as Record<string, unknown>)
-      : null
+    return existsSync(path) && statSync(path).isDirectory()
   } catch {
-    return null
+    return false
   }
 }
 
@@ -60,41 +63,115 @@ export function createAntigravityAdapter(paths: AntigravityPaths = {}): AgentAda
     (paths.dataDir ? join(paths.dataDir, 'config') : join(homedir(), '.gemini', 'config'))
   const userConfig = paths.configPath ?? join(configDir, 'mcp_config.json')
 
+  function readConfigState(): {
+    exists: boolean
+    parsed: Record<string, unknown> | null
+    servers: Record<string, unknown> | undefined
+    error?: string
+  } {
+    if (!existsSync(userConfig)) {
+      return { exists: false, parsed: null, servers: undefined }
+    }
+    const raw = readFileSync(userConfig, 'utf8')
+    const parsed = safeParseJson(raw)
+    if (!parsed) {
+      return {
+        exists: true,
+        parsed: null,
+        servers: undefined,
+        error: `${userConfig} is not a valid JSON object`
+      }
+    }
+    if (parsed.mcpServers !== undefined && !isPlainObject(parsed.mcpServers)) {
+      return {
+        exists: true,
+        parsed,
+        servers: undefined,
+        error: `${userConfig} has a non-object mcpServers field`
+      }
+    }
+    return {
+      exists: true,
+      parsed,
+      servers: parsed.mcpServers as Record<string, unknown> | undefined
+    }
+  }
+
+  function inspectMcpConfig(): InspectedMcpEntry {
+    const state = readConfigState()
+    if (state.error) {
+      return { exists: true, valid: false, error: state.error }
+    }
+    return inspectJsonMcpEntry(state.servers?.[GLOBAL_SERVER_NAME])
+  }
+
   return {
     id: 'antigravity',
     displayName: 'Antigravity',
 
     detectInstallation(): boolean {
-      return existsSync(dataDir) || existsSync(configDir)
+      // Only trust Antigravity's own dataDir; ~/.gemini/config may exist for other Gemini tools.
+      return isExistingDirectory(dataDir)
     },
 
     rulesFile(projectRoot: string): GeneratedFile {
-      return {
-        path: join(projectRoot, 'AGENTS.md'),
-        content: agentsMdContent(projectRoot.split(/[\\/]/).pop() || 'project'),
-        description: 'Shared agent rules (Antigravity discovers AGENTS.md natively)'
-      }
+      return buildRulesFile(
+        join(projectRoot, 'AGENTS.md'),
+        agentsMdContent(projectRoot.split(/[\\/]/).pop() || 'project'),
+        'Shared agent rules (Antigravity discovers AGENTS.md natively)'
+      )
     },
 
-    mcpConfigStatus(): McpConfigStatus {
-      const parsed = existsSync(userConfig) ? safeParseJson(readFileSync(userConfig, 'utf8')) : null
-      const servers = parsed?.mcpServers as Record<string, unknown> | undefined
-      const entry = servers?.[GLOBAL_SERVER_NAME] as Record<string, unknown> | undefined
-      const env = entry?.env as Record<string, unknown> | undefined
-      const isGlobal =
-        Boolean(entry) && !env?.AGENT_SWITCH_PROJECT_ID && !env?.CAS_PROJECT_ID
+    inspectMcpConfig,
 
-      const legacyKeys = Object.keys(servers ?? {}).filter((k) => isLegacyServerKey(k))
-      const detail =
-        legacyKeys.length > 0
-          ? `检测到 ${legacyKeys.length} 条旧版配置，重新配置将自动合并清理`
-          : undefined
+    mcpConfigStatus(
+      _projectRoot?: string,
+      _projectId?: string,
+      expected?: ExpectedMcpConfig
+    ): McpConfigStatus {
+      const state = readConfigState()
+      if (state.error) {
+        return {
+          configured: false,
+          path: userConfig,
+          shadowed: false,
+          needsRepair: true,
+          detail: state.error
+        }
+      }
+
+      const inspected = inspectJsonMcpEntry(state.servers?.[GLOBAL_SERVER_NAME])
+      const env = inspected.env
+      const isLegacyProjectScoped =
+        inspected.exists && Boolean(env?.AGENT_SWITCH_PROJECT_ID || env?.CAS_PROJECT_ID)
+      const isGlobal = inspected.exists && inspected.valid && !isLegacyProjectScoped
+
+      const mismatches = isGlobal ? compareMcpEntry(inspected, expected) : []
+      const legacyKeys = Object.keys(state.servers ?? {}).filter((k) => isLegacyServerKey(k))
+      const hints: string[] = []
+      let needsRepair = false
+
+      if (inspected.exists && !inspected.valid) {
+        needsRepair = true
+        hints.push(inspected.error ?? 'MCP 配置条目无效，建议重新配置修复')
+      } else if (isLegacyProjectScoped) {
+        needsRepair = true
+        hints.push('检测到旧版单项目绑定条目，重新配置将升级为全局模式')
+      } else if (mismatches.length > 0) {
+        needsRepair = true
+        hints.push(`MCP 配置路径或参数不匹配（${mismatches.join(', ')}），建议重新配置修复`)
+      }
+
+      if (legacyKeys.length > 0) {
+        hints.push(`检测到 ${legacyKeys.length} 条旧版配置，重新配置将自动合并清理`)
+      }
 
       return {
         configured: isGlobal,
         path: userConfig,
         shadowed: false,
-        detail
+        needsRepair: needsRepair || undefined,
+        detail: hints.join('；') || undefined
       }
     },
 
@@ -106,6 +183,11 @@ export function createAntigravityAdapter(paths: AntigravityPaths = {}): AgentAda
       }
 
       const root = parsed ?? {}
+      if (root.mcpServers !== undefined && !isPlainObject(root.mcpServers)) {
+        throw new Error(
+          `${userConfig} has a non-object mcpServers field; fix it manually before configuring MCP`
+        )
+      }
       const servers = { ...((root.mcpServers as Record<string, unknown> | undefined) ?? {}) }
       for (const k of Object.keys(servers)) {
         if (isLegacyServerKey(k)) delete servers[k]
@@ -134,7 +216,7 @@ export function createAntigravityAdapter(paths: AntigravityPaths = {}): AgentAda
     removeMcpConfig(_projectRoot?: string, projectId?: string): void {
       if (!existsSync(userConfig)) return
       const parsed = safeParseJson(readFileSync(userConfig, 'utf8'))
-      const servers = parsed?.mcpServers as Record<string, unknown> | undefined
+      const servers = isPlainObject(parsed?.mcpServers) ? parsed.mcpServers : undefined
       if (!parsed || !servers) return
 
       const nextServers = { ...servers }

@@ -39,29 +39,135 @@ export interface SearchFilters {
   limit?: number
   /** Return at most one hit per conversation (best/first match). */
   dedupeByConversation?: boolean
+  /** Alias for MCP/external callers using snake_case. */
+  dedupe_by_conversation?: boolean
+  /** Filter hits to conversations whose normalized cwd matches or is inside this prefix. */
+  cwdPrefix?: string
+}
+
+export interface SearchOptions extends SearchFilters {
+  query: string
+}
+
+const FTS_OPERATORS = new Set(['AND', 'OR', 'NOT', 'NEAR'])
+
+/**
+ * Split a user search query into safe literal terms for FTS5 trigram / LIKE:
+ * strips quotes, brackets, operators, and punctuation that could otherwise
+ * cause FTS5 syntax errors while keeping CJK, identifiers, and mixed terms.
+ */
+export function tokenizeSearchQuery(raw: string): string[] {
+  const cleaned = raw
+    .replace(/["'`:;()[\]{}*^+~!?=<>|\\,/]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!cleaned) return []
+  const parts = cleaned
+    .split(' ')
+    .map((t) => t.replace(/^-+|-+$/g, '').trim())
+    .filter(Boolean)
+  if (parts.length > 1) {
+    const nonOps = parts.filter((t) => !FTS_OPERATORS.has(t.toUpperCase()))
+    if (nonOps.length > 0) return nonOps
+  }
+  return parts
+}
+
+function quoteFtsToken(token: string): string {
+  return `"${token.replace(/"/g, '""')}"`
+}
+
+function escapeLike(token: string): string {
+  return token.replace(/[\\%_]/g, (c) => `\\${c}`)
+}
+
+function looksLikeRawJsonEnvelope(text: string): boolean {
+  const t = text.trimStart()
+  if (!t.startsWith('{')) return false
+  return t.includes('"parts"') || t.includes('"type":"text"') || t.includes('"parser":')
+}
+
+function extractTextFromContentJson(contentJson: string | null): string {
+  if (!contentJson) return ''
+  try {
+    const parsed = JSON.parse(contentJson) as {
+      parts?: Array<{ type?: string; text?: string }>
+      text?: string
+    }
+    if (Array.isArray(parsed?.parts)) {
+      return parsed.parts
+        .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+        .filter(Boolean)
+        .join('\n')
+    }
+    if (typeof parsed?.text === 'string') return parsed.text
+  } catch {
+    /* invalid or truncated json */
+  }
+  return ''
+}
+
+/** Resolve safe plain text for snippet slicing without cutting raw JSON envelopes. */
+export function extractCleanSnippetText(
+  content: string | null,
+  contentJson: string | null
+): string {
+  if (content && !looksLikeRawJsonEnvelope(content)) {
+    return content
+  }
+  const fromJson = extractTextFromContentJson(contentJson ?? content)
+  if (fromJson) return fromJson
+  if (!content) return ''
+  return content.replace(/\\n/g, ' ').replace(/\\"/g, '"')
 }
 
 function filterClauses(
-  opts: SearchFilters,
-  ftsTable: boolean
+  opts: SearchFilters
 ): { where: string; params: (string | number)[] } {
   const conds: string[] = []
   const params: (string | number)[] = []
-  const prefix = ftsTable ? 'c.' : 'c.'
   if (opts.projectId) {
-    conds.push(`${prefix}project_id = ?`)
+    conds.push('c.project_id = ?')
     params.push(opts.projectId)
   }
   if (opts.agentId) {
-    conds.push(`${prefix}agent_id = ?`)
+    conds.push('c.agent_id = ?')
     params.push(opts.agentId)
   }
   if (opts.sinceDays) {
     const since = new Date(Date.now() - opts.sinceDays * 86_400_000).toISOString()
-    conds.push(ftsTable ? 'm.timestamp >= ?' : 'm.timestamp >= ?')
+    conds.push('m.timestamp >= ?')
     params.push(since)
   }
   return { where: conds.length ? `WHERE ${conds.join(' AND ')}` : '', params }
+}
+
+function conversationFilterClauses(
+  opts: SearchFilters
+): { where: string; params: (string | number)[] } {
+  const conds: string[] = []
+  const params: (string | number)[] = []
+  if (opts.projectId) {
+    conds.push('c.project_id = ?')
+    params.push(opts.projectId)
+  }
+  if (opts.agentId) {
+    conds.push('c.agent_id = ?')
+    params.push(opts.agentId)
+  }
+  if (opts.sinceDays) {
+    const since = new Date(Date.now() - opts.sinceDays * 86_400_000).toISOString()
+    conds.push('COALESCE(c.updated_at, c.started_at, c.imported_at) >= ?')
+    params.push(since)
+  }
+  return { where: conds.length ? `WHERE ${conds.join(' AND ')}` : '', params }
+}
+
+function matchesCwdPrefix(cwd: string | null, normPrefix: string): boolean {
+  if (!normPrefix) return true
+  const c = normalizePathForMatch(cwd ?? '')
+  if (!c) return false
+  return c === normPrefix || c.startsWith(`${normPrefix}/`)
 }
 
 function dedupeHits(rows: SearchHit[], limit: number): SearchHit[] {
@@ -76,58 +182,165 @@ function dedupeHits(rows: SearchHit[], limit: number): SearchHit[] {
   return out
 }
 
-export function searchMessages(db: Db, opts: { query: string } & SearchFilters): SearchHit[] {
+function highlightAllTokens(text: string, tokens: string[]): string {
+  let out = text
+  for (const tok of tokens) {
+    if (!tok) continue
+    const idx = out.toLowerCase().indexOf(tok.toLowerCase())
+    if (idx >= 0) {
+      out = `${out.slice(0, idx)}[${out.slice(idx, idx + tok.length)}]${out.slice(idx + tok.length)}`
+    }
+  }
+  return out
+}
+
+function makeSnippet(content: string | null, tokensOrQuery: string | string[]): string {
+  if (!content) return ''
+  const tokens = Array.isArray(tokensOrQuery) ? tokensOrQuery : [tokensOrQuery]
+  const lower = content.toLowerCase()
+  let bestIdx = -1
+  let bestLen = 0
+  for (const tok of tokens) {
+    if (!tok) continue
+    const i = lower.indexOf(tok.toLowerCase())
+    if (i >= 0 && (bestIdx < 0 || i < bestIdx)) {
+      bestIdx = i
+      bestLen = tok.length
+    }
+  }
+  if (bestIdx < 0) return content.slice(0, 80)
+  const start = Math.max(0, bestIdx - 20)
+  const end = Math.min(content.length, bestIdx + bestLen + 60)
+  const slice = content.slice(start, end)
+  return `${start > 0 ? '…' : ''}${highlightAllTokens(slice, tokens)}${end < content.length ? '…' : ''}`
+}
+
+function searchTitleHits(
+  db: Db,
+  opts: SearchFilters,
+  tokens: string[],
+  normPrefix: string,
+  scanLimit: number
+): SearchHit[] {
+  const { where, params } = conversationFilterClauses(opts)
+  const titleConds = tokens.map(() => "c.title LIKE ? ESCAPE '\\'").join(' AND ')
+  const titleParams = tokens.map((t) => `%${escapeLike(t)}%`)
+  const fullWhere = where ? `${where} AND ${titleConds}` : `WHERE ${titleConds}`
+
+  const rows = db.all<SearchHit>(
+    `SELECT COALESCE(c.title, '') AS snippet,
+            'title' AS role,
+            COALESCE(c.updated_at, c.started_at, c.imported_at) AS timestamp,
+            c.id AS conversationId, c.title AS conversationTitle,
+            c.external_id AS externalId, c.agent_id AS agentId,
+            c.project_id AS projectId, c.source_path AS sourcePath,
+            c.cwd AS cwd, COALESCE(c.updated_at, c.started_at, c.imported_at) AS updatedAt
+     FROM conversations c
+     ${fullWhere}
+     ORDER BY COALESCE(c.updated_at, c.started_at, c.imported_at) DESC
+     LIMIT ?`,
+    [...params, ...titleParams, scanLimit]
+  )
+  return rows
+    .filter((r) => matchesCwdPrefix(r.cwd, normPrefix))
+    .map((r) => ({ ...r, snippet: makeSnippet(r.conversationTitle ?? r.snippet, tokens) }))
+}
+
+export function searchMessages(db: Db, opts: SearchOptions): SearchHit[] {
   const limit = Math.min(opts.limit ?? 50, 200)
-  const scanLimit = opts.dedupeByConversation ? Math.min(limit * 20, 2000) : limit
+  const dedupe = Boolean(opts.dedupeByConversation || opts.dedupe_by_conversation)
+  const normPrefix = opts.cwdPrefix ? normalizePathForMatch(opts.cwdPrefix) : ''
+  const scanLimit =
+    dedupe || normPrefix ? Math.min(limit * 20, 2000) : limit
   const q = opts.query.trim()
   if (!q) return []
 
-  if ([...q].length >= 3) {
-    // trigram MATCH: phrase-quote to avoid user syntax errors
-    const phrase = `"${q.replace(/"/g, '""')}"`
-    const { where, params } = filterClauses(opts, true)
-    const raw = db.all<SearchHit>(
-      `SELECT snippet(messages_fts, 0, '[', ']', '…', 16) AS snippet, ${JOINED_COLUMNS}
+  const tokens = tokenizeSearchQuery(q)
+  if (tokens.length === 0) return []
+
+  const ftsTokens = tokens.filter((t) => [...t].length >= 3)
+  const shortTokens = tokens.filter((t) => [...t].length < 3)
+
+  // Title matches are always collected so conversations matching by title are
+  // included and prioritized ahead of body-only hits.
+  const titleHits = searchTitleHits(db, opts, tokens, normPrefix, Math.min(scanLimit, 200))
+  const titleConvIds = new Set(titleHits.map((h) => h.conversationId))
+
+  let bodyHits: SearchHit[] = []
+
+  if (ftsTokens.length > 0) {
+    const matchExpr = ftsTokens.map(quoteFtsToken).join(' ')
+    const { where, params } = filterClauses(opts)
+    const extraConds: string[] = ['messages_fts MATCH ?']
+    const extraParams: (string | number)[] = [matchExpr]
+    for (const st of shortTokens) {
+      extraConds.push("m.content LIKE ? ESCAPE '\\'")
+      extraParams.push(`%${escapeLike(st)}%`)
+    }
+    const sqlWhere = where
+      ? `${where} AND ${extraConds.join(' AND ')}`
+      : `WHERE ${extraConds.join(' AND ')}`
+    const raw = db.all<SearchHit & { content: string | null; contentJson: string | null }>(
+      `SELECT snippet(messages_fts, 0, '[', ']', '…', 16) AS snippet,
+              m.content, m.content_json AS contentJson,
+              ${JOINED_COLUMNS}
        FROM messages_fts f
        JOIN messages m ON m.rowid = f.rowid
        JOIN conversations c ON c.id = m.conversation_id
-       ${where ? `${where} AND messages_fts MATCH ?` : 'WHERE messages_fts MATCH ?'}
+       ${sqlWhere}
        ORDER BY rank
        LIMIT ?`,
-      [...params, phrase, scanLimit]
+      [...params, ...extraParams, scanLimit]
     )
-    return opts.dedupeByConversation ? dedupeHits(raw, limit) : raw
+    bodyHits = raw
+      .filter((r) => matchesCwdPrefix(r.cwd, normPrefix))
+      .map(({ content, contentJson, snippet, ...r }) => {
+        const safeSnippet =
+          !snippet || looksLikeRawJsonEnvelope(snippet)
+            ? makeSnippet(extractCleanSnippetText(content, contentJson), tokens)
+            : snippet
+        return { ...r, snippet: safeSnippet }
+      })
+  } else {
+    // All tokens are < 3 chars: LIKE scan with content_json-aware snippets
+    const { where, params } = filterClauses(opts)
+    const likeConds = tokens.map(() => "m.content LIKE ? ESCAPE '\\'").join(' AND ')
+    const likeParams = tokens.map((t) => `%${escapeLike(t)}%`)
+    const likeWhere = where ? `${where} AND ${likeConds}` : `WHERE ${likeConds}`
+    const orderBy = dedupe
+      ? 'COALESCE(c.updated_at, c.started_at, c.imported_at) DESC, m.timestamp DESC'
+      : 'm.timestamp DESC'
+    const rows = db.all<SearchHit & { content: string | null; contentJson: string | null }>(
+      `SELECT m.content, m.content_json AS contentJson, ${JOINED_COLUMNS}
+       FROM messages m
+       JOIN conversations c ON c.id = m.conversation_id
+       ${likeWhere}
+       ORDER BY ${orderBy}
+       LIMIT ?`,
+      [...params, ...likeParams, scanLimit]
+    )
+    bodyHits = rows
+      .filter((r) => matchesCwdPrefix(r.cwd, normPrefix))
+      .map(({ content, contentJson, ...r }) => ({
+        ...r,
+        snippet: makeSnippet(extractCleanSnippetText(content, contentJson), tokens)
+      }))
   }
 
-  // short-query fallback: LIKE scan with a hand-built snippet
-  const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
-  const { where, params } = filterClauses(opts, false)
-  const likeWhere = where
-    ? `${where} AND m.content LIKE ? ESCAPE '\\'`
-    : `WHERE m.content LIKE ? ESCAPE '\\'`
-  const orderBy = opts.dedupeByConversation
-    ? 'COALESCE(c.updated_at, c.started_at, c.imported_at) DESC, m.timestamp DESC'
-    : 'm.timestamp DESC'
-  const rows = db.all<SearchHit & { content: string | null }>(
-    `SELECT m.content, ${JOINED_COLUMNS}
-     FROM messages m
-     JOIN conversations c ON c.id = m.conversation_id
-     ${likeWhere}
-     ORDER BY ${orderBy}
-     LIMIT ?`,
-    [...params, like, scanLimit]
-  )
-  const mapped = rows.map(({ content, ...r }) => ({ ...r, snippet: makeSnippet(content, q) }))
-  return opts.dedupeByConversation ? dedupeHits(mapped, limit) : mapped
-}
+  // Prioritize conversations whose title matched the query while preserving
+  // body hits (including rich message snippets for title-matched conversations).
+  const bodyByTitleFirst: SearchHit[] = []
+  const bodyOther: SearchHit[] = []
+  const bodyConvIds = new Set<string>()
+  for (const h of bodyHits) {
+    bodyConvIds.add(h.conversationId)
+    if (titleConvIds.has(h.conversationId)) bodyByTitleFirst.push(h)
+    else bodyOther.push(h)
+  }
+  const titleOnlyHits = titleHits.filter((h) => !bodyConvIds.has(h.conversationId))
+  const combined = [...bodyByTitleFirst, ...titleOnlyHits, ...bodyOther]
 
-function makeSnippet(content: string | null, q: string): string {
-  if (!content) return ''
-  const idx = content.toLowerCase().indexOf(q.toLowerCase())
-  if (idx < 0) return content.slice(0, 60)
-  const start = Math.max(0, idx - 20)
-  const end = Math.min(content.length, idx + q.length + 40)
-  return `${start > 0 ? '…' : ''}${content.slice(start, idx)}[${content.slice(idx, idx + q.length)}]${content.slice(idx + q.length, end)}${end < content.length ? '…' : ''}`
+  return dedupe ? dedupeHits(combined, limit) : combined.slice(0, limit)
 }
 
 export interface ConversationRow {

@@ -3,6 +3,9 @@ import {
   ArrowRight,
   BookOpen,
   Check,
+  ChevronDown,
+  CircleAlert,
+  ExternalLink,
   FolderPlus,
   MessageSquareText,
   Moon,
@@ -23,25 +26,35 @@ import OnboardingWizard from './components/OnboardingWizard'
 import QuickRelayPopup from './components/QuickRelayPopup'
 
 type Page = 'relay' | 'notebook' | 'tools' | 'settings'
+export type ToastTone = 'success' | 'error' | 'info'
 
 const ACTIVE_PROJECT_KEY = 'as.activeProject'
 const LEGACY_ACTIVE_PROJECT_KEY = 'cas.activeProject'
 const ONBOARDING_DONE_KEY = 'as.onboardingDone'
 const LEGACY_ONBOARDING_DONE_KEY = 'cas.onboardingDone'
+const LAST_RELAY_TARGET_KEY = 'as.lastRelayTarget'
 
-function readStoredKey(key: string, legacyKey: string): string | null {
+function readStoredKey(key: string, legacyKey?: string): string | null {
   try {
     const v = localStorage.getItem(key)
     if (v !== null) return v
-    const old = localStorage.getItem(legacyKey)
-    if (old !== null) {
-      localStorage.setItem(key, old)
-      return old
+    if (legacyKey) {
+      const old = localStorage.getItem(legacyKey)
+      if (old !== null) {
+        localStorage.setItem(key, old)
+        return old
+      }
     }
   } catch {
     /* ignore */
   }
   return null
+}
+
+function readLastRelayTarget(): string {
+  const stored = readStoredKey(LAST_RELAY_TARGET_KEY)
+  if (stored && (AGENT_ORDER as readonly string[]).includes(stored)) return stored
+  return AGENT_ORDER[0]
 }
 
 function BrandMark(): React.ReactElement {
@@ -94,22 +107,32 @@ function MainApp(): React.ReactElement {
   const [page, setPage] = useState<Page>('relay')
   const [notebookTab, setNotebookTab] = useState<NotebookTab>('notes')
   const [projects, setProjects] = useState<ProjectRow[]>([])
+  const [projectsLoaded, setProjectsLoaded] = useState(false)
   const [activeId, setActiveId] = useState<string | null>(() =>
     readStoredKey(ACTIVE_PROJECT_KEY, LEGACY_ACTIVE_PROJECT_KEY)
   )
   const [connectedCount, setConnectedCount] = useState(0)
+  const [toolsNeedAttention, setToolsNeedAttention] = useState(false)
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => getStoredTheme())
   const [relayMenuOpen, setRelayMenuOpen] = useState(false)
   const [relayBusy, setRelayBusy] = useState(false)
-  const [toast, setToast] = useState<string | null>(null)
+  const [lastTarget, setLastTarget] = useState<string>(() => readLastRelayTarget())
+  const [toast, setToast] = useState<{ msg: string; tone: ToastTone } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const relayBtnRef = useRef<HTMLDivElement | null>(null)
+  const lastFocusRefreshRef = useRef(0)
 
-  const showToast = useCallback((msg: string): void => {
-    setToast(msg)
+  const showToast = useCallback((msg: string, tone: ToastTone = 'success'): void => {
+    setToast({ msg, tone })
     if (toastTimer.current) clearTimeout(toastTimer.current)
-    toastTimer.current = setTimeout(() => setToast(null), 2600)
+    toastTimer.current = setTimeout(() => setToast(null), tone === 'error' ? 3800 : 2600)
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      if (toastTimer.current) clearTimeout(toastTimer.current)
+    }
   }, [])
 
   // Apply stored theme immediately and sync with main-process prefs
@@ -135,18 +158,27 @@ function MainApp(): React.ReactElement {
     })()
   }, [])
 
+  const applyAgentsSummary = useCallback(
+    (s: Awaited<ReturnType<typeof api.agents.status>>): void => {
+      setConnectedCount(s.agents.filter((a) => a.installed && a.mcp.configured).length)
+      setToolsNeedAttention(
+        s.agents.some((a) => a.installed && (Boolean(a.mcp.needsRepair) || Boolean(a.mcp.shadowed)))
+      )
+    },
+    []
+  )
+
   const refreshAgentsSummary = useCallback(async (): Promise<void> => {
     try {
       const s = await api.agents.status()
-      setConnectedCount(s.agents.filter((a) => a.installed && a.mcp.configured).length)
+      applyAgentsSummary(s)
     } catch {
       /* ignore */
     }
-  }, [])
+  }, [applyAgentsSummary])
 
-  const refreshProjects = useCallback(async (): Promise<void> => {
-    try {
-      const list = await api.projects.list()
+  const applyProjectsList = useCallback(
+    (list: ProjectRow[]): void => {
       setProjects(list)
       setError(null)
       if (list.length === 0) {
@@ -156,10 +188,20 @@ function MainApp(): React.ReactElement {
         setActiveId(list[0].id)
         localStorage.setItem(ACTIVE_PROJECT_KEY, list[0].id)
       }
+    },
+    [activeId]
+  )
+
+  const refreshProjects = useCallback(async (): Promise<void> => {
+    try {
+      const list = await api.projects.list()
+      applyProjectsList(list)
     } catch (e) {
       setError(friendlyError(e))
+    } finally {
+      setProjectsLoaded(true)
     }
-  }, [activeId])
+  }, [applyProjectsList])
 
   useEffect(() => {
     let cancelled = false
@@ -167,25 +209,17 @@ function MainApp(): React.ReactElement {
       try {
         const list = await api.projects.list()
         if (cancelled) return
-        setProjects(list)
-        setError(null)
-        if (list.length === 0) {
-          setActiveId(null)
-          localStorage.removeItem(ACTIVE_PROJECT_KEY)
-        } else if (!list.some((p) => p.id === activeId)) {
-          setActiveId(list[0].id)
-          localStorage.setItem(ACTIVE_PROJECT_KEY, list[0].id)
-        }
+        applyProjectsList(list)
       } catch (e) {
         if (!cancelled) setError(friendlyError(e))
+      } finally {
+        if (!cancelled) setProjectsLoaded(true)
       }
     })()
     void (async () => {
       try {
         const s = await api.agents.status()
-        if (!cancelled) {
-          setConnectedCount(s.agents.filter((a) => a.installed && a.mcp.configured).length)
-        }
+        if (!cancelled) applyAgentsSummary(s)
       } catch {
         /* ignore */
       }
@@ -196,7 +230,20 @@ function MainApp(): React.ReactElement {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Close relay popover when clicking outside
+  // Smoothly refresh summary on window focus (throttled)
+  useEffect(() => {
+    const onFocus = (): void => {
+      const now = Date.now()
+      if (now - lastFocusRefreshRef.current < 3000) return
+      lastFocusRefreshRef.current = now
+      void refreshProjects()
+      void refreshAgentsSummary()
+    }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [refreshProjects, refreshAgentsSummary])
+
+  // Close relay popover when clicking outside or pressing Escape
   useEffect(() => {
     if (!relayMenuOpen) return
     const onDown = (e: MouseEvent): void => {
@@ -204,8 +251,15 @@ function MainApp(): React.ReactElement {
         setRelayMenuOpen(false)
       }
     }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setRelayMenuOpen(false)
+    }
     document.addEventListener('mousedown', onDown)
-    return () => document.removeEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
   }, [relayMenuOpen])
 
   const active = projects.find((p) => p.id === activeId) ?? null
@@ -231,21 +285,54 @@ function MainApp(): React.ReactElement {
     }
   }
 
-  const copyQuickRelay = async (targetId: string): Promise<void> => {
+  const copyQuickRelay = async (targetId?: string): Promise<void> => {
+    const resolvedTarget = targetId ?? lastTarget
     setRelayBusy(true)
     setRelayMenuOpen(false)
     try {
+      if (targetId) {
+        setLastTarget(targetId)
+        try {
+          localStorage.setItem(LAST_RELAY_TARGET_KEY, targetId)
+        } catch {
+          /* ignore */
+        }
+      }
       const res = await api.conv.quickRelay({
         projectId: active?.id,
-        targetAgent: targetId
+        targetAgent: resolvedTarget,
+        copyToClipboard: true
       })
-      await navigator.clipboard?.writeText(res.markdown)
-      showToast(`已复制给 ${agentVisual(targetId).label}，直接粘贴即可接着聊。`)
+      if (!res.copied) {
+        await api.clipboard.write(res.markdown)
+      }
+      showToast(`已复制给 ${agentVisual(resolvedTarget).label}，直接粘贴即可接着聊。`)
     } catch (e) {
-      showToast(friendlyError(e))
+      showToast(friendlyError(e), 'error')
     } finally {
       setRelayBusy(false)
     }
+  }
+
+  const openQuickPopup = async (): Promise<void> => {
+    setRelayMenuOpen(false)
+    try {
+      await api.window.openQuickRelay()
+    } catch (e) {
+      showToast(friendlyError(e), 'error')
+    }
+  }
+
+  // Wait for initial project list to settle so onboarding never flashes on launch
+  if (!projectsLoaded) {
+    return (
+      <div className="flex h-full items-center justify-center bg-[var(--bg-canvas)] text-[var(--text-muted)]">
+        <div className="flex items-center gap-2.5 text-sm">
+          <BrandMark />
+          <span>正在打开…</span>
+        </div>
+      </div>
+    )
   }
 
   const showOnboarding =
@@ -290,6 +377,7 @@ function MainApp(): React.ReactElement {
         <nav className="flex-1 space-y-1 px-2.5 pt-2">
           {primaryNav.map(({ id, label, Icon }) => {
             const activeNav = page === id
+            const showDot = id === 'tools' && toolsNeedAttention
             return (
               <button
                 key={id}
@@ -305,7 +393,15 @@ function MainApp(): React.ReactElement {
                     activeNav ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
                   }`}
                 />
-                {label}
+                <span className="flex-1 truncate">{label}</span>
+                {showDot && (
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{ backgroundColor: 'var(--warning)' }}
+                    title="有工具连接需要检查或修复"
+                    aria-label="需要检查"
+                  />
+                )}
               </button>
             )
           })}
@@ -369,11 +465,19 @@ function MainApp(): React.ReactElement {
               <span
                 className="h-2 w-2 rounded-full"
                 style={{
-                  backgroundColor: connectedCount > 0 ? 'var(--success)' : 'var(--border-strong)'
+                  backgroundColor: toolsNeedAttention
+                    ? 'var(--warning)'
+                    : connectedCount > 0
+                      ? 'var(--success)'
+                      : 'var(--border-strong)'
                 }}
               />
               <span className="tabular-nums">
-                {connectedCount > 0 ? `${connectedCount} 个工具已连上` : '还没连上工具'}
+                {toolsNeedAttention
+                  ? '有工具需要修复'
+                  : connectedCount > 0
+                    ? `${connectedCount} 个工具已连上`
+                    : '还没连上工具'}
               </span>
             </button>
 
@@ -386,19 +490,31 @@ function MainApp(): React.ReactElement {
               {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
             </button>
 
-            <div className="relative" ref={relayBtnRef}>
+            {/* 1-click split button */}
+            <div className="relative flex items-stretch" ref={relayBtnRef}>
+              <button
+                onClick={() => void copyQuickRelay()}
+                disabled={relayBusy}
+                title={`一键复制进度给 ${agentVisual(lastTarget).label}`}
+                className="flex cursor-pointer items-center gap-1.5 rounded-l-xl bg-[var(--accent)] pl-3.5 pr-2.5 py-2 text-xs font-medium text-[var(--accent-ink)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                一键接着聊
+              </button>
               <button
                 onClick={() => setRelayMenuOpen((v) => !v)}
                 disabled={relayBusy}
-                className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 py-2 text-xs font-medium text-[var(--accent-ink)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
+                aria-label="换个 AI 接着聊"
+                aria-expanded={relayMenuOpen}
+                title="选择要复制给哪个 AI，或打开快速浮窗"
+                className="flex cursor-pointer items-center rounded-r-xl border-l border-white/20 bg-[var(--accent)] px-2 py-2 text-[var(--accent-ink)] transition-colors hover:bg-[var(--accent-hover)] disabled:opacity-50"
               >
-                <Sparkles className="h-3.5 w-3.5" />
-                换个 AI 接着聊
+                <ChevronDown className="h-3.5 w-3.5" />
               </button>
 
               {relayMenuOpen && (
                 <div
-                  className="as-pop-enter absolute right-0 top-full z-30 mt-2 w-56 rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)] p-1.5"
+                  className="as-pop-enter absolute right-0 top-full z-30 mt-2 w-60 rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)] p-1.5"
                   style={{ boxShadow: 'var(--shadow-pop)' }}
                 >
                   <div className="px-3 py-1.5 text-[11px] font-medium text-[var(--text-muted)]">
@@ -406,6 +522,7 @@ function MainApp(): React.ReactElement {
                   </div>
                   {AGENT_ORDER.map((id) => {
                     const v = agentVisual(id)
+                    const isDefault = id === lastTarget
                     return (
                       <button
                         key={id}
@@ -417,12 +534,27 @@ function MainApp(): React.ReactElement {
                             className="h-2 w-2 rounded-full"
                             style={{ backgroundColor: v.dot }}
                           />
-                          复制给 {v.label}
+                          <span>复制给 {v.label}</span>
+                          {isDefault && (
+                            <span className="rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-normal text-[var(--accent)]">
+                              常用
+                            </span>
+                          )}
                         </span>
                         <ArrowRight className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                       </button>
                     )
                   })}
+                  <div className="my-1 border-t border-[var(--border)]" />
+                  <button
+                    onClick={() => void openQuickPopup()}
+                    className="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-left text-xs text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)]"
+                  >
+                    <span className="flex items-center gap-2">
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      打开快速小浮窗
+                    </span>
+                  </button>
                 </div>
               )}
             </div>
@@ -432,12 +564,22 @@ function MainApp(): React.ReactElement {
         {/* Page body */}
         <main className="min-h-0 flex-1 overflow-auto bg-[var(--bg-canvas)]">
           {error && (
-            <div className="mx-8 mt-4 rounded-xl bg-[var(--danger-soft)] px-4 py-2.5 text-xs text-[var(--danger)]">
-              {error}
+            <div className="mx-8 mt-4 flex items-center gap-2 rounded-xl bg-[var(--danger-soft)] px-4 py-2.5 text-xs text-[var(--danger)]">
+              <CircleAlert className="h-4 w-4 shrink-0" />
+              <span>{error}</span>
             </div>
           )}
           {page === 'relay' && (
-            <RelayPage active={active} projects={projects} onToast={showToast} />
+            <RelayPage
+              active={active}
+              projects={projects}
+              onToast={showToast}
+              onOpenNotebook={(projectId) => {
+                selectProject(projectId)
+                setNotebookTab('notes')
+                setPage('notebook')
+              }}
+            />
           )}
           {page === 'notebook' && (
             <NotebookPage
@@ -465,11 +607,20 @@ function MainApp(): React.ReactElement {
       {/* Gentle Toast */}
       {toast && (
         <div
-          className="as-toast-enter fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--bg-surface)] px-4 py-2.5 text-xs font-medium text-[var(--text-primary)]"
+          role={toast.tone === 'error' ? 'alert' : 'status'}
+          className={`as-toast-enter fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-medium ${
+            toast.tone === 'error'
+              ? 'border-[var(--danger)]/35 bg-[var(--bg-surface)] text-[var(--danger)]'
+              : 'border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
+          }`}
           style={{ boxShadow: 'var(--shadow-pop)' }}
         >
-          <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
-          <span>{toast}</span>
+          {toast.tone === 'error' ? (
+            <CircleAlert className="h-3.5 w-3.5 shrink-0 text-[var(--danger)]" />
+          ) : (
+            <Check className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+          )}
+          <span>{toast.msg}</span>
         </div>
       )}
     </div>

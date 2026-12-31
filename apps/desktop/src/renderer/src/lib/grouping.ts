@@ -52,6 +52,21 @@ export function convTimestampMs(c: ConversationRow): number {
   return Date.parse(c.updatedAt || c.startedAt || c.importedAt) || 0
 }
 
+export function conversationMatchesProject(
+  c: Pick<ConversationRow, 'projectId' | 'cwd'>,
+  project: ProjectRow
+): boolean {
+  if (c.projectId === project.id) return true
+  if (c.cwd && c.cwd.trim()) {
+    const norm = normalizeDirKey(c.cwd)
+    const normRoot = normalizeDirKey(project.rootPath)
+    if (norm && normRoot && (norm === normRoot || norm.startsWith(`${normRoot}/`))) {
+      return true
+    }
+  }
+  return false
+}
+
 export function sortConversationsByLatest(rows: ConversationRow[]): ConversationRow[] {
   return [...rows].sort((a, b) => convTimestampMs(b) - convTimestampMs(a))
 }

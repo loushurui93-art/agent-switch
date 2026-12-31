@@ -3,6 +3,23 @@
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.1.0] - 2026-12-31
+
+### Added
+- **Global Habits (`user_memories`)**: Added a new **全局习惯** tab inside **项目笔记** with 6 one-click presets (concise replies, Chinese communication, minimal diffs, run tests, use pnpm, don't delete existing files). Enabled habits are automatically injected into every copied Resume Pack, work briefing, and MCP context response. Added MCP tools `get_user_preferences` and `update_user_preference`.
+- **Smart Auto-Sync & Pre-Copy Refresh**: Added periodic 75-second background sync, throttled window focus/show sync, automatic pre-copy sync for Quick Relay, and targeted `refreshSingleConversation` before building Resume Packs or answering MCP `get_conversation`.
+- **Target-Aware Quick Relay & One-Click Header Button**: Upgraded top bar with the **一键接着聊** split button (remembering your last target tool), upgraded Quick Relay popup with top 5 recent chats + projects, live preview, keyboard shortcuts (`1`–`5` / `Enter` / `Esc`), and reliable main-process clipboard writes.
+- **Windows Desktop Polish**: Added **开机自动启动** (`--hidden` minimized launch), rich dynamic tray menu (**复制最近进度**, **立即同步聊天记录**, live connected tool count), shortcut presets + conflict detection + **试一下浮窗**, parallelized **一键体检** with **一键修复**, backup directory/size/delete controls, and real-time update push events (`update:stateChanged`).
+- **Auto-Discover Folders & Safe Disconnect**: Project onboarding and **关联文件夹** now suggest unregistered recent conversation folders for 1-click addition; **我的工具** supports safe inline **断开连接**, **重新扫描**, stale-config **一键修复**, and consistent tool ordering with monograms.
+- **Decision Lifecycle & Notebook Auto-Save**: Added **标为已过时 / 恢复生效** for decisions, **已完成 / 已取消** task styling and collapsible archive section, 1.2s debounced auto-save, `Ctrl+S` save, and dirty-state tab/project protection.
+- **Performance & Search Upgrades**: Added SQLite migration `0006` (12 missing performance indexes + `user_memories` + `decisions.status`), LRU statement cache, `SAVEPOINT` nested transactions, ZCode single-JOIN part loading, bounded header reads with subagent caching, atomic `ScanCache` writes, multi-word CJK/punctuation-safe FTS5 search, title ranking, `cwdPrefix`, and `content_json`-aware snippet slicing.
+
+### Fixed
+- **Codex Parser & Migration**: Fixed off-by-8 `threadIdFromFilename` regex (`0-00-00-` prefix breaking native titles), reset `bufTs` per assistant turn, bumped `PARSER_VERSION` to `codex-zcode-v3`, migrated corrupted stored IDs with collision dedup, and tracked sanitized DBs via `WeakSet`.
+- **Safe Rules Merge & Adapter Hardening**: Replaced destructive `AGENTS.md`/`CLAUDE.md` overwrites with fenced `<!-- agent-switch:start/end -->` block merging, no-op skips preserving original `.bak` backups, Windows `renameSync` retries, shared BOM-safe `safeParseJson`, Codex TOML quoted-key/`.env` sub-table handling, DSH YAML `---`/`[] # comment` handling, Claude `CLAUDE_CONFIG_DIR`/shadowing detection, and Antigravity `dataDir` checks.
+- **Security & Reliability**: Fixed `resolveWithin` sibling-prefix path traversal bypass, guarded `file-monitor` `error` events, capped `reportFileChange` hashing at 10 MB, serialized `restartMonitors` to prevent watcher leaks, hardened `restoreBackup` with `isImportRunning` guard + `PRAGMA quick_check` + automatic rollback, fixed `removeProject` orphan cleanup, fixed AUMID (`org.agentswitch.desktop`), and fixed infinite re-parse loops for empty or trailing-mtime files.
+- **Renderer P0 Bugs**: Fixed project scope filter hiding `cwd`-matched chats, fixed error toasts showing a green checkmark, fixed false `"项目引导已就绪"` when 0 tools are installed, fixed Quick Relay hide-timer race & blur clipboard failure, fixed initial-mount onboarding flash, and eliminated user-visible technical jargon.
+
 ## [1.0.0] - 2026-12-29
 
 ### Changed (Breaking Rebrand)

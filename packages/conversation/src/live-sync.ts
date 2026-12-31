@@ -8,11 +8,12 @@
  * owns stdout for JSON-RPC framing. Log warnings via `console.error` only.
  */
 
-import type { Db } from '@agent-switch/database'
-import { resolveProjectByPath } from '@agent-switch/core'
-import { GLOBAL_PROJECT_ID } from '@agent-switch/shared'
+import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import type { Db } from '@agent-switch/database'
+import { listProjects, normalizePathForMatch, resolveProjectByPath } from '@agent-switch/core'
+import { GLOBAL_PROJECT_ID } from '@agent-switch/shared'
 import { importConversation, type AgentId } from './import'
 import { PARSER_VERSION, type NormalizedConversation, type SourceSummary } from './model'
 import type { ImportProgress } from './project-import'
@@ -57,7 +58,185 @@ export interface AsyncGlobalSyncOptions extends LiveSyncOptions {
   onProgress?: (p: ImportProgress) => void
 }
 
-const yieldToEventLoop = (): Promise<void> => new Promise((r) => setImmediate(r))
+export interface RefreshSingleConversationOptions {
+  force?: boolean
+  codexHome?: string
+}
+
+export interface RefreshSingleConversationResult {
+  refreshed: boolean
+  updated: boolean
+  reason?: 'not-found' | 'missing-source' | 'unsupported-agent' | 'unchanged' | 'updated' | 'error'
+}
+
+interface ParsedSourceStamp {
+  mtimeMs: number
+  size: number
+  empty: boolean
+  parser: string
+}
+
+const lastSyncByDb = new WeakMap<Db, number>()
+const parsedStampsByDb = new WeakMap<Db, Map<string, ParsedSourceStamp>>()
+
+function getParsedStamps(db: Db): Map<string, ParsedSourceStamp> {
+  let map = parsedStampsByDb.get(db)
+  if (!map) {
+    map = new Map()
+    parsedStampsByDb.set(db, map)
+  }
+  return map
+}
+
+function statSafe(abs: string): { mtimeMs: number; size: number } | null {
+  try {
+    const st = statSync(abs)
+    return { mtimeMs: st.mtimeMs, size: st.size }
+  } catch {
+    return null
+  }
+}
+
+function stampKey(agentId: AgentId, summary: SourceSummary): string {
+  return agentId === 'zcode' ? `zcode:${summary.externalId}` : summary.sourcePath
+}
+
+function shouldSkipUnchanged(
+  key: string,
+  agentId: AgentId,
+  summary: SourceSummary,
+  existingMs: number | undefined,
+  force: boolean,
+  needsReparse: Set<string>,
+  cache: ScanCache | undefined,
+  stamps: Map<string, ParsedSourceStamp>
+): boolean {
+  if (force) return false
+  const convKey = `${agentId}:${summary.externalId}`
+  if (needsReparse.has(convKey)) return false
+
+  if (existingMs !== undefined && summary.updatedAt <= existingMs + 1000) {
+    return true
+  }
+
+  // For file-backed sessions, check exact (mtimeMs, size, parser) stamp so
+  // files with trailing non-message writes (mtimeMs > lastMessageTs) or
+  // 0-message empty files are NOT re-parsed on every sync tick.
+  if (agentId !== 'zcode') {
+    const st = statSafe(summary.sourcePath)
+    if (st) {
+      const mem = stamps.get(key)
+      if (
+        mem &&
+        mem.mtimeMs === st.mtimeMs &&
+        mem.size === st.size &&
+        mem.parser === PARSER_VERSION &&
+        (mem.empty || existingMs !== undefined)
+      ) {
+        return true
+      }
+      const cHit = cache?.[summary.sourcePath]
+      if (
+        cHit &&
+        cHit.parsedMtimeMs === st.mtimeMs &&
+        cHit.parsedSize === st.size &&
+        cHit.parsedParser === PARSER_VERSION &&
+        (cHit.parsedEmpty || existingMs !== undefined)
+      ) {
+        return true
+      }
+    }
+  } else {
+    // ZCode rows share one db.sqlite: use session updatedAt stamp
+    const mem = stamps.get(key)
+    if (
+      mem &&
+      mem.mtimeMs === summary.updatedAt &&
+      mem.parser === PARSER_VERSION &&
+      (mem.empty || existingMs !== undefined)
+    ) {
+      return true
+    }
+  }
+
+  return false
+}
+
+function recordParsedStamp(
+  key: string,
+  agentId: AgentId,
+  summary: SourceSummary,
+  isEmpty: boolean,
+  cache: ScanCache | undefined,
+  stamps: Map<string, ParsedSourceStamp>
+): void {
+  if (agentId === 'zcode') {
+    stamps.set(key, {
+      mtimeMs: summary.updatedAt,
+      size: 0,
+      empty: isEmpty,
+      parser: PARSER_VERSION
+    })
+    return
+  }
+  const st = statSafe(summary.sourcePath)
+  if (!st) return
+  stamps.set(key, {
+    mtimeMs: st.mtimeMs,
+    size: st.size,
+    empty: isEmpty,
+    parser: PARSER_VERSION
+  })
+  if (cache && cache[summary.sourcePath]) {
+    cache[summary.sourcePath] = {
+      ...cache[summary.sourcePath],
+      parsedMtimeMs: st.mtimeMs,
+      parsedSize: st.size,
+      parsedEmpty: isEmpty,
+      parsedParser: PARSER_VERSION
+    }
+  }
+}
+
+function buildExistingAndReparseMaps(db: Db): {
+  existingMap: Map<string, number>
+  needsReparse: Set<string>
+} {
+  const existingRows = db.all<{
+    agentId: string
+    externalId: string | null
+    updatedAt: string | null
+    importedAt: string
+  }>(
+    'SELECT agent_id AS "agentId", external_id AS "externalId", updated_at AS "updatedAt", imported_at AS "importedAt" FROM conversations'
+  )
+  const existingMap = new Map<string, number>()
+  for (const r of existingRows) {
+    if (!r.externalId) continue
+    const ts = Date.parse(r.updatedAt ?? r.importedAt) || 0
+    existingMap.set(`${r.agentId}:${r.externalId}`, ts)
+  }
+
+  // Legacy Codex rows (missing cwd/updated_at, boilerplate title, or older parser version)
+  // are queued for re-parsing so they backfill clean text, titles, cwd, and timestamps.
+  const needsReparse = new Set<string>()
+  const parserNeedle = `%"parser":"${PARSER_VERSION}"%`
+  for (const r of db.all<{ externalId: string | null }>(
+    `SELECT c.external_id AS "externalId" FROM conversations c
+     WHERE c.agent_id = 'codex' AND c.external_id IS NOT NULL AND (
+       c.updated_at IS NULL OR c.cwd IS NULL OR
+       c.title LIKE '<%' OR c.title LIKE '# AGENTS.md%' OR c.title LIKE 'Distinguish instructions%' OR
+       EXISTS (
+         SELECT 1 FROM messages m
+         WHERE m.conversation_id = c.id AND (m.content_json IS NULL OR m.content_json NOT LIKE ?)
+       )
+     )`,
+    [parserNeedle]
+  )) {
+    if (r.externalId) needsReparse.add(`codex:${r.externalId}`)
+  }
+  return { existingMap, needsReparse }
+}
 
 interface EnumeratedSources {
   zDbPath: string
@@ -146,6 +325,8 @@ function loadSourceItem(
   }
 }
 
+const yieldToEventLoop = (): Promise<void> => new Promise((r) => setImmediate(r))
+
 /**
  * Chunked async global sync for the desktop UI: scans all supported agents
  * without requiring a project directory, yielding between parses so the
@@ -163,52 +344,26 @@ export async function syncAllConversationsAsync(
 
   const enumerated = enumerateAllSources(opts, cache, '[conv] global-sync')
   let errors = enumerated.errors
-
-  const existingRows = db.all<{
-    agentId: string
-    externalId: string | null
-    updatedAt: string | null
-    importedAt: string
-  }>(
-    'SELECT agent_id AS "agentId", external_id AS "externalId", updated_at AS "updatedAt", imported_at AS "importedAt" FROM conversations'
-  )
-  const existingMap = new Map<string, number>()
-  for (const r of existingRows) {
-    if (!r.externalId) continue
-    const ts = Date.parse(r.updatedAt ?? r.importedAt) || 0
-    existingMap.set(`${r.agentId}:${r.externalId}`, ts)
-  }
-
-  // Legacy Codex rows (missing cwd/updated_at, boilerplate title, or older parser version)
-  // are queued for re-parsing so they backfill clean text, titles, cwd, and timestamps.
-  const needsReparse = new Set<string>()
-  const parserNeedle = `%"parser":"${PARSER_VERSION}"%`
-  for (const r of db.all<{ externalId: string | null }>(
-    `SELECT c.external_id AS "externalId" FROM conversations c
-     WHERE c.agent_id = 'codex' AND c.external_id IS NOT NULL AND (
-       c.updated_at IS NULL OR c.cwd IS NULL OR
-       c.title LIKE '<%' OR c.title LIKE '# AGENTS.md%' OR c.title LIKE 'Distinguish instructions%' OR
-       EXISTS (
-         SELECT 1 FROM messages m
-         WHERE m.conversation_id = c.id AND (m.content_json IS NULL OR m.content_json NOT LIKE ?)
-       )
-     )`,
-    [parserNeedle]
-  )) {
-    if (r.externalId) needsReparse.add(`codex:${r.externalId}`)
-  }
+  const stamps = getParsedStamps(db)
+  const { existingMap, needsReparse } = buildExistingAndReparseMaps(db)
 
   const candidates: Array<{ agentId: AgentId; summary: SourceSummary }> = []
   let skipped = 0
   for (const agentId of Object.keys(enumerated.byAgent) as AgentId[]) {
     for (const s of enumerated.byAgent[agentId]) {
-      const key = `${agentId}:${s.externalId}`
-      const existingMs = existingMap.get(key)
+      const convKey = `${agentId}:${s.externalId}`
+      const existingMs = existingMap.get(convKey)
       if (
-        existingMs !== undefined &&
-        !opts.force &&
-        !needsReparse.has(key) &&
-        s.updatedAt <= existingMs + 1000
+        shouldSkipUnchanged(
+          stampKey(agentId, s),
+          agentId,
+          s,
+          existingMs,
+          Boolean(opts.force),
+          needsReparse,
+          cache,
+          stamps
+        )
       ) {
         skipped++
         continue
@@ -242,6 +397,7 @@ export async function syncAllConversationsAsync(
   let imported = 0
   let updated = 0
   let done = 0
+  let stampsDirty = false
 
   for (const item of todo) {
     await yieldToEventLoop()
@@ -255,6 +411,16 @@ export async function syncAllConversationsAsync(
       if (outcome.updated) updated++
       else if (outcome.imported) imported++
       else skipped++
+
+      recordParsedStamp(
+        stampKey(item.agentId, item.summary),
+        item.agentId,
+        item.summary,
+        outcome.reason === 'empty',
+        cache,
+        stamps
+      )
+      stampsDirty = true
     } catch (e) {
       errors++
       console.error(`[conv] global-sync ${item.agentId}:${item.summary.externalId} failed:`, e)
@@ -268,6 +434,10 @@ export async function syncAllConversationsAsync(
     })
   }
 
+  if (opts.scanCachePath && cache && stampsDirty) {
+    saveScanCacheFile(opts.scanCachePath, cache)
+  }
+
   try {
     sanitizeStoredCodexConversations(db)
   } catch (e) {
@@ -277,8 +447,6 @@ export async function syncAllConversationsAsync(
   lastSyncByDb.set(db, Date.now())
   return { imported, updated, skipped, throttled: false, errors }
 }
-
-const lastSyncByDb = new WeakMap<Db, number>()
 
 export function syncRecentFromSources(db: Db, opts: LiveSyncOptions = {}): LiveSyncResult {
   const minIntervalMs = opts.minIntervalMs ?? 5000
@@ -296,52 +464,26 @@ export function syncRecentFromSources(db: Db, opts: LiveSyncOptions = {}): LiveS
 
   const enumerated = enumerateAllSources(opts, cache, '[cas-mcp] live-sync')
   let errors = enumerated.errors
-
-  const existingRows = db.all<{
-    agentId: string
-    externalId: string | null
-    updatedAt: string | null
-    importedAt: string
-  }>(
-    'SELECT agent_id AS "agentId", external_id AS "externalId", updated_at AS "updatedAt", imported_at AS "importedAt" FROM conversations'
-  )
-  const existingMap = new Map<string, number>()
-  for (const r of existingRows) {
-    if (!r.externalId) continue
-    const ts = Date.parse(r.updatedAt ?? r.importedAt) || 0
-    existingMap.set(`${r.agentId}:${r.externalId}`, ts)
-  }
-
-  // Legacy Codex rows (missing cwd/updated_at, boilerplate title, or older parser version)
-  // are queued for re-parsing so they backfill clean text, titles, cwd, and timestamps.
-  const needsReparse = new Set<string>()
-  const parserNeedle = `%"parser":"${PARSER_VERSION}"%`
-  for (const r of db.all<{ externalId: string | null }>(
-    `SELECT c.external_id AS "externalId" FROM conversations c
-     WHERE c.agent_id = 'codex' AND c.external_id IS NOT NULL AND (
-       c.updated_at IS NULL OR c.cwd IS NULL OR
-       c.title LIKE '<%' OR c.title LIKE '# AGENTS.md%' OR c.title LIKE 'Distinguish instructions%' OR
-       EXISTS (
-         SELECT 1 FROM messages m
-         WHERE m.conversation_id = c.id AND (m.content_json IS NULL OR m.content_json NOT LIKE ?)
-       )
-     )`,
-    [parserNeedle]
-  )) {
-    if (r.externalId) needsReparse.add(`codex:${r.externalId}`)
-  }
+  const stamps = getParsedStamps(db)
+  const { existingMap, needsReparse } = buildExistingAndReparseMaps(db)
 
   const candidates: Array<{ agentId: AgentId; summary: SourceSummary }> = []
   let skipped = 0
   for (const agentId of Object.keys(enumerated.byAgent) as AgentId[]) {
     for (const s of enumerated.byAgent[agentId]) {
-      const key = `${agentId}:${s.externalId}`
-      const existingMs = existingMap.get(key)
+      const convKey = `${agentId}:${s.externalId}`
+      const existingMs = existingMap.get(convKey)
       if (
-        existingMs !== undefined &&
-        !opts.force &&
-        !needsReparse.has(key) &&
-        s.updatedAt <= existingMs + 1000
+        shouldSkipUnchanged(
+          stampKey(agentId, s),
+          agentId,
+          s,
+          existingMs,
+          Boolean(opts.force),
+          needsReparse,
+          cache,
+          stamps
+        )
       ) {
         skipped++
         continue
@@ -367,6 +509,7 @@ export function syncRecentFromSources(db: Db, opts: LiveSyncOptions = {}): LiveS
 
   let imported = 0
   let updated = 0
+  let stampsDirty = false
 
   for (const item of todo) {
     try {
@@ -379,10 +522,24 @@ export function syncRecentFromSources(db: Db, opts: LiveSyncOptions = {}): LiveS
       if (outcome.updated) updated++
       else if (outcome.imported) imported++
       else skipped++
+
+      recordParsedStamp(
+        stampKey(item.agentId, item.summary),
+        item.agentId,
+        item.summary,
+        outcome.reason === 'empty',
+        cache,
+        stamps
+      )
+      stampsDirty = true
     } catch (e) {
       errors++
       console.error(`[cas-mcp] live-sync ${item.agentId}:${item.summary.externalId} failed:`, e)
     }
+  }
+
+  if (opts.scanCachePath && cache && stampsDirty) {
+    saveScanCacheFile(opts.scanCachePath, cache)
   }
 
   try {
@@ -393,4 +550,185 @@ export function syncRecentFromSources(db: Db, opts: LiveSyncOptions = {}): LiveS
 
   lastSyncByDb.set(db, Date.now())
   return { imported, updated, skipped, throttled: false, errors }
+}
+
+/**
+ * Scan global/unassigned conversations (`project_id = '__global__'` or NULL)
+ * whose `cwd` matches a registered project root, and rebind them to the
+ * longest-prefix matching project. Returns the number of rebound rows.
+ */
+export function rebindGlobalConversations(db: Db): number {
+  const projects = listProjects(db)
+  if (projects.length === 0) return 0
+
+  const roots = projects
+    .map((p) => ({ id: p.id, norm: normalizePathForMatch(p.rootPath) }))
+    .filter((p) => p.norm.length > 0)
+    .sort((a, b) => b.norm.length - a.norm.length)
+
+  const rows = db.all<{ id: string; cwd: string | null }>(
+    "SELECT id, cwd FROM conversations WHERE (project_id = ? OR project_id IS NULL) AND cwd IS NOT NULL AND TRIM(cwd) != ''",
+    [GLOBAL_PROJECT_ID]
+  )
+  if (rows.length === 0) return 0
+
+  const updates: Array<{ id: string; projectId: string }> = []
+  for (const r of rows) {
+    if (!r.cwd) continue
+    const normCwd = normalizePathForMatch(r.cwd)
+    if (!normCwd) continue
+    const matched = roots.find((p) => normCwd === p.norm || normCwd.startsWith(`${p.norm}/`))
+    if (matched) {
+      updates.push({ id: r.id, projectId: matched.id })
+    }
+  }
+  if (updates.length === 0) return 0
+
+  db.transaction(() => {
+    for (const u of updates) {
+      db.run('UPDATE conversations SET project_id = ? WHERE id = ?', [u.projectId, u.id])
+    }
+  })
+  return updates.length
+}
+
+function inferCodexStateDb(sourcePath: string, codexHome?: string): string | null {
+  if (codexHome) {
+    const p = join(codexHome, 'state_5.sqlite')
+    return existsSync(p) ? p : null
+  }
+  let dir = dirname(sourcePath)
+  for (let i = 0; i < 6; i++) {
+    const candidate = join(dir, 'state_5.sqlite')
+    if (existsSync(candidate)) return candidate
+    const parent = dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  return null
+}
+
+/**
+ * Targeted re-parse and upsert of a single conversation's source file when
+ * modified (or when `opts.force` is true). Fails gracefully without throwing
+ * if the conversation or its source file no longer exists.
+ */
+export function refreshSingleConversation(
+  db: Db,
+  conversationId: string,
+  opts: RefreshSingleConversationOptions = {}
+): RefreshSingleConversationResult {
+  const row = db.get<{
+    id: string
+    projectId: string
+    agentId: string
+    externalId: string | null
+    sourcePath: string | null
+    title: string | null
+    cwd: string | null
+    updatedAt: string | null
+    importedAt: string
+  }>(
+    'SELECT id, project_id AS "projectId", agent_id AS "agentId", external_id AS "externalId", ' +
+      'source_path AS "sourcePath", title, cwd, updated_at AS "updatedAt", imported_at AS "importedAt" ' +
+      'FROM conversations WHERE id = ? OR external_id = ? LIMIT 1',
+    [conversationId, conversationId]
+  )
+  if (!row) {
+    return { refreshed: false, updated: false, reason: 'not-found' }
+  }
+  if (!row.sourcePath || !existsSync(row.sourcePath)) {
+    return { refreshed: false, updated: false, reason: 'missing-source' }
+  }
+
+  const st = statSafe(row.sourcePath)
+  if (!st) {
+    return { refreshed: false, updated: false, reason: 'missing-source' }
+  }
+
+  const agentId = row.agentId as AgentId
+  const stamps = getParsedStamps(db)
+  const key = agentId === 'zcode' ? `zcode:${row.externalId ?? row.id}` : row.sourcePath
+  const existingMs = Date.parse(row.updatedAt ?? row.importedAt) || 0
+
+  if (!opts.force) {
+    const stamp = stamps.get(key)
+    if (
+      stamp &&
+      stamp.mtimeMs === st.mtimeMs &&
+      stamp.size === st.size &&
+      stamp.parser === PARSER_VERSION
+    ) {
+      return { refreshed: false, updated: false, reason: 'unchanged' }
+    }
+    if (agentId !== 'zcode' && existingMs > 0 && st.mtimeMs <= existingMs + 1000) {
+      return { refreshed: false, updated: false, reason: 'unchanged' }
+    }
+  }
+
+  try {
+    let conv: NormalizedConversation
+    switch (agentId) {
+      case 'zcode':
+        if (!row.externalId) {
+          return { refreshed: false, updated: false, reason: 'missing-source' }
+        }
+        conv = loadZcodeSession(row.sourcePath, row.externalId)
+        break
+      case 'codex': {
+        let regTitle: string | undefined
+        const stateDb = inferCodexStateDb(row.sourcePath, opts.codexHome)
+        if (stateDb && row.externalId) {
+          try {
+            regTitle = codexRegistryTitles(stateDb).get(row.externalId)
+          } catch {
+            /* ignore */
+          }
+        }
+        conv = loadCodexThread(row.sourcePath, regTitle)
+        break
+      }
+      case 'claude-code':
+        conv = loadClaudeSession(row.sourcePath)
+        break
+      case 'antigravity':
+        conv = loadAntigravitySession(row.sourcePath, {
+          externalId: row.externalId ?? undefined,
+          title: row.title ?? undefined,
+          cwd: row.cwd ?? undefined
+        })
+        break
+      case 'deepseek-harness':
+        conv = loadDeepSeekHarnessSession(row.sourcePath, {
+          title: row.title ?? undefined,
+          cwd: row.cwd ?? undefined
+        })
+        break
+      default:
+        return { refreshed: false, updated: false, reason: 'unsupported-agent' }
+    }
+
+    const cwd = conv.cwd || row.cwd || ''
+    const matched = cwd ? resolveProjectByPath(db, cwd) : null
+    const targetProjectId =
+      row.projectId && row.projectId !== GLOBAL_PROJECT_ID
+        ? row.projectId
+        : (matched?.id ?? GLOBAL_PROJECT_ID)
+
+    const outcome = importConversation(db, targetProjectId, agentId, conv)
+    stamps.set(key, {
+      mtimeMs: st.mtimeMs,
+      size: st.size,
+      empty: outcome.reason === 'empty',
+      parser: PARSER_VERSION
+    })
+    return {
+      refreshed: true,
+      updated: Boolean(outcome.updated),
+      reason: outcome.updated ? 'updated' : 'unchanged'
+    }
+  } catch (e) {
+    console.error(`[conv] refreshSingleConversation ${row.id} failed:`, e)
+    return { refreshed: false, updated: false, reason: 'error' }
+  }
 }

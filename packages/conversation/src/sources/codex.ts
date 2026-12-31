@@ -5,7 +5,20 @@
  * call_id-paired tool results.
  */
 
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { join, dirname } from 'node:path'
 import { decompress } from 'fzstd'
@@ -24,9 +37,20 @@ interface Envelope {
   payload?: Record<string, unknown>
 }
 
-/** Scan cache: path → { mtimeMs, size, cwd } so unchanged rollouts are not re-parsed. */
+/** Scan cache: path → { mtimeMs, size, cwd, ... } so unchanged rollouts are not re-parsed. */
+export interface ScanCacheEntry {
+  mtimeMs: number
+  size: number
+  cwd: string
+  isSubagent?: boolean
+  parsedMtimeMs?: number
+  parsedSize?: number
+  parsedEmpty?: boolean
+  parsedParser?: string
+}
+
 export interface ScanCache {
-  [path: string]: { mtimeMs: number; size: number; cwd: string }
+  [path: string]: ScanCacheEntry
 }
 
 export function loadScanCacheFile(file: string): ScanCache {
@@ -38,10 +62,48 @@ export function loadScanCacheFile(file: string): ScanCache {
 }
 
 export function saveScanCacheFile(file: string, cache: ScanCache): void {
+  const tmp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`
   try {
-    writeFileSync(file, JSON.stringify(cache), 'utf8')
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(tmp, JSON.stringify(cache), 'utf8')
+    const maxAttempts = 4
+    let lastErr: unknown
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        renameSync(tmp, file)
+        return
+      } catch (e) {
+        lastErr = e
+        const code = (e as NodeJS.ErrnoException)?.code
+        if (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES') {
+          throw e
+        }
+        // brief synchronous backoff for transient Windows AV / indexer locks
+        const waitUntil = Date.now() + 15 * (attempt + 1)
+        while (Date.now() < waitUntil) {
+          /* spin briefly */
+        }
+      }
+    }
+    throw lastErr
   } catch {
-    /* best effort */
+    try {
+      unlinkSync(tmp)
+    } catch {
+      /* ignore cleanup error */
+    }
+  }
+}
+
+/** Read at most `maxBytes` from the start of a file without loading the full file into memory. */
+export function readFilePrefix(abs: string, maxBytes: number): Buffer {
+  const fd = openSync(abs, 'r')
+  try {
+    const buf = Buffer.allocUnsafe(maxBytes)
+    const bytesRead = readSync(fd, buf, 0, maxBytes, 0)
+    return buf.subarray(0, bytesRead)
+  } finally {
+    closeSync(fd)
   }
 }
 
@@ -83,7 +145,13 @@ export function listCodexThreads(
       if (cache) {
         try {
           const st = statSync(abs)
-          cache[abs] = { mtimeMs: st.mtimeMs, size: st.size, cwd: cwdStr ?? '' }
+          const prev = cache[abs]
+          cache[abs] = {
+            ...prev,
+            mtimeMs: st.mtimeMs,
+            size: st.size,
+            cwd: cwdStr ?? ''
+          }
         } catch {
           /* ignore */
         }
@@ -178,6 +246,7 @@ export function loadCodexThread(
   let cwd = ''
 
   const flushAssistant = (parts: NormalizedPart[], ts: number): void => {
+    bufTs = 0
     if (parts.length === 0) return
     messages.push({ role: 'assistant', parts, timestamp: ts, sequence: messages.length })
   }
@@ -339,14 +408,37 @@ export interface SanitizeCodexResult {
   deletedMessages: number
   updatedTitles: number
   deletedConversations: number
+  migratedExternalIds?: number
+}
+
+const sanitizedCodexDbs = new WeakSet<Db>()
+
+/** Recover a clean Codex thread ID when a row carries the legacy `slice(20)` prefix artifact (e.g. `0-00-00-`). */
+function recoverCodexExternalId(
+  externalId: string | null,
+  sourcePath: string | null
+): string | null {
+  if (!externalId) return null
+  if (!/^\d-\d{2}-\d{2}-/.test(externalId)) return null
+  if (sourcePath) {
+    const fromPath = threadIdFromFilename(sourcePath)
+    if (fromPath && fromPath !== externalId) return fromPath
+  }
+  const stripped = externalId.replace(/^\d-\d{2}-\d{2}-/, '')
+  return stripped.length >= 32 && stripped !== externalId ? stripped : null
 }
 
 /**
  * Retroactively clean already-imported Codex conversations in SQLite (covers
- * legacy pre-v0.2.6 rows and rows whose original rollout files were deleted).
+ * legacy pre-v0.2.6 rows, corrupted `0-00-00-` external_id rows, and rows
+ * whose original rollout files were deleted).
+ * Runs once per Db instance unless `opts.force` is true.
  * Performs zero writes when the database is already clean.
  */
-export function sanitizeStoredCodexConversations(db: Db): SanitizeCodexResult {
+export function sanitizeStoredCodexConversations(
+  db: Db,
+  opts: { force?: boolean } = {}
+): SanitizeCodexResult {
   const result: SanitizeCodexResult = {
     cleanedMessages: 0,
     deletedMessages: 0,
@@ -354,17 +446,83 @@ export function sanitizeStoredCodexConversations(db: Db): SanitizeCodexResult {
     deletedConversations: 0
   }
 
-  const convs = db.all<{ id: string; title: string | null }>(
-    "SELECT id, title FROM conversations WHERE agent_id = 'codex'"
+  if (!opts.force && sanitizedCodexDbs.has(db)) {
+    return result
+  }
+
+  const convs = db.all<{
+    id: string
+    externalId: string | null
+    sourcePath: string | null
+    title: string | null
+    updatedAt: string | null
+    importedAt: string | null
+  }>(
+    'SELECT id, external_id AS "externalId", source_path AS "sourcePath", title, updated_at AS "updatedAt", imported_at AS "importedAt" ' +
+      "FROM conversations WHERE agent_id = 'codex'"
   )
-  if (convs.length === 0) return result
+  if (convs.length === 0) {
+    sanitizedCodexDbs.add(db)
+    return result
+  }
 
   const msgUpdates: Array<{ id: string; content: string; contentJson: string }> = []
   const msgDeletes: string[] = []
   const titleUpdates: Array<{ id: string; title: string }> = []
-  const convDeletes: string[] = []
+  const convDeletes = new Set<string>()
+  const extIdUpdates: Array<{ id: string; externalId: string }> = []
+  let migratedExternalIds = 0
+
+  // Map current external_id -> winning row metadata for deduping collisions
+  const msgCountByConv = new Map<string, number>()
+  const byExternalId = new Map<string, { id: string; msgCount: number; ts: number }>()
+  for (const c of db.all<{ id: string; n: number }>(
+    "SELECT m.conversation_id AS id, COUNT(*) AS n FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.agent_id = 'codex' GROUP BY m.conversation_id"
+  )) {
+    msgCountByConv.set(c.id, c.n)
+  }
+
+  const convTs = (c: { updatedAt: string | null; importedAt: string | null }): number =>
+    Date.parse(c.updatedAt ?? c.importedAt ?? '') || 0
 
   for (const conv of convs) {
+    if (!conv.externalId) continue
+    const score = { id: conv.id, msgCount: msgCountByConv.get(conv.id) ?? 0, ts: convTs(conv) }
+    const existing = byExternalId.get(conv.externalId)
+    if (!existing || score.msgCount > existing.msgCount || (score.msgCount === existing.msgCount && score.ts > existing.ts)) {
+      byExternalId.set(conv.externalId, score)
+    }
+  }
+
+  // Migrate corrupted `0-00-00-` external_id rows safely with dedup collision handling
+  for (const conv of convs) {
+    const fixedId = recoverCodexExternalId(conv.externalId, conv.sourcePath)
+    if (!fixedId) continue
+    const myCount = msgCountByConv.get(conv.id) ?? 0
+    const myTs = convTs(conv)
+    const target = byExternalId.get(fixedId)
+    if (target && target.id !== conv.id) {
+      const iWin =
+        myCount > target.msgCount || (myCount === target.msgCount && myTs > target.ts)
+      if (iWin) {
+        convDeletes.add(target.id)
+        extIdUpdates.push({ id: conv.id, externalId: fixedId })
+        byExternalId.set(fixedId, { id: conv.id, msgCount: myCount, ts: myTs })
+        migratedExternalIds++
+      } else {
+        convDeletes.add(conv.id)
+        migratedExternalIds++
+      }
+      result.deletedConversations++
+    } else {
+      extIdUpdates.push({ id: conv.id, externalId: fixedId })
+      byExternalId.set(fixedId, { id: conv.id, msgCount: myCount, ts: myTs })
+      migratedExternalIds++
+    }
+  }
+
+  for (const conv of convs) {
+    if (convDeletes.has(conv.id)) continue
     const msgs = db.all<{
       id: string
       role: string
@@ -408,7 +566,7 @@ export function sanitizeStoredCodexConversations(db: Db): SanitizeCodexResult {
     }
 
     if (remaining.length === 0 && convDeletedAny) {
-      convDeletes.push(conv.id)
+      convDeletes.add(conv.id)
       result.deletedConversations++
       continue
     }
@@ -428,12 +586,18 @@ export function sanitizeStoredCodexConversations(db: Db): SanitizeCodexResult {
     }
   }
 
+  if (migratedExternalIds > 0) {
+    result.migratedExternalIds = migratedExternalIds
+  }
+
   if (
     msgUpdates.length === 0 &&
     msgDeletes.length === 0 &&
     titleUpdates.length === 0 &&
-    convDeletes.length === 0
+    convDeletes.size === 0 &&
+    extIdUpdates.length === 0
   ) {
+    sanitizedCodexDbs.add(db)
     return result
   }
 
@@ -451,11 +615,18 @@ export function sanitizeStoredCodexConversations(db: Db): SanitizeCodexResult {
     for (const t of titleUpdates) {
       db.run('UPDATE conversations SET title = ? WHERE id = ?', [t.title, t.id])
     }
+    // Delete losing duplicate rows before updating winning rows' external_id
     for (const id of convDeletes) {
+      db.run('DELETE FROM messages WHERE conversation_id = ?', [id])
       db.run('DELETE FROM conversations WHERE id = ?', [id])
+    }
+    for (const u of extIdUpdates) {
+      if (convDeletes.has(u.id)) continue
+      db.run('UPDATE conversations SET external_id = ? WHERE id = ?', [u.externalId, u.id])
     }
   })
 
+  sanitizedCodexDbs.add(db)
   return result
 }
 
@@ -497,11 +668,13 @@ function readHeader(abs: string): { cwd?: string; updated: number; title: string
 }
 
 function readFirstLine(abs: string): string {
-  const bytes = readFileSync(abs)
-  const text = abs.endsWith('.zst')
-    ? new TextDecoder().decode(decompress(new Uint8Array(bytes)))
-    : new TextDecoder().decode(bytes.subarray(0, 262144))
-  return text.split('\n')[0] ?? ''
+  if (abs.endsWith('.zst')) {
+    const bytes = readFileSync(abs)
+    const text = new TextDecoder().decode(decompress(new Uint8Array(bytes)))
+    return text.split('\n')[0] ?? ''
+  }
+  const buf = readFilePrefix(abs, 262_144)
+  return buf.toString('utf8').split('\n')[0] ?? ''
 }
 
 function statMtimeMs(abs: string): number {
@@ -520,13 +693,16 @@ function readRolloutText(path: string): string {
   return new TextDecoder().decode(bytes)
 }
 
-function threadIdFromFilename(name: string): string | undefined {
+export function threadIdFromFilename(name: string): string | undefined {
   const base = name.split(/[\\/]/).pop() ?? ''
   if (!base.startsWith('rollout-')) return undefined
   const stem = base.replace(/\.jsonl\.zst$/, '').replace(/\.jsonl$/, '')
-  const rest = stem.slice(20) // after 'YYYY-MM-DDTHH-MM-SS-'
-  const id = rest.split('_')[0]
-  return id.length >= 32 ? id : undefined
+  const m = stem.match(/^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([^_]+)/)
+  if (m && m[1] && m[1].length >= 32) return m[1]
+  // safe fallback for non-timestamped rollout-<id> filenames
+  const rest = stem.slice(8).split('_')[0]
+  if (rest && rest.length >= 32 && !/^\d{4}-\d{2}-\d{2}T/.test(rest)) return rest
+  return undefined
 }
 
 function walk(dir: string, fn: (abs: string) => void): void {

@@ -18,9 +18,15 @@ import { listDecisions, type DecisionRow } from './decisions'
 import { getLatestHandoff, type HandoffRow } from './handoffs'
 import { getProject, type ProjectRow } from './projects'
 import { listTasks, type TaskRow } from './tasks'
+import {
+  formatUserMemoryMarkdown,
+  listUserMemories,
+  type UserMemoryRow
+} from './user-memory'
 
 export interface WorkBriefingOptions {
   projectId: string
+  targetAgent?: string
   budget?: 'compact' | 'detailed'
   includeConversations?: number
   gitStatus?: RepoStatus
@@ -47,11 +53,13 @@ export interface FallbackHandoff {
 
 export interface WorkBriefing {
   project: Pick<ProjectRow, 'id' | 'name' | 'rootPath' | 'description'>
+  targetAgent: string | null
   budget: 'compact' | 'detailed'
   overview: string
   developmentState: string
   rules: string
   architecture: string
+  userMemories: UserMemoryRow[]
   handoff: HandoffRow | null
   fallbackHandoff: FallbackHandoff | null
   git: RepoStatus
@@ -174,8 +182,13 @@ export async function buildWorkBriefing(
     .sort((a, b) => taskRank(a.status) - taskRank(b.status))
     .slice(0, isDetailed ? 20 : 10)
 
-  const recentDecisions = listDecisions(db, project.id).slice(0, isDetailed ? 15 : 5)
+  const recentDecisions = listDecisions(db, project.id, {
+    includeSuperseded: false
+  }).slice(0, isDetailed ? 15 : 5)
   const handoff = getLatestHandoff(db, project.id)
+  const userMemories = listUserMemories(db, { enabledOnly: true })
+  const userMemoryMarkdown = formatUserMemoryMarkdown(userMemories)
+  const targetAgent = opts.targetAgent?.trim() || null
 
   const convRows =
     convLimit > 0
@@ -258,6 +271,9 @@ export async function buildWorkBriefing(
     '',
     `- **项目目录**：${project.rootPath}`
   ]
+  if (targetAgent) {
+    lines.push(`- **目标工具**：${targetAgent}`)
+  }
   if (git.isRepo) {
     lines.push(
       `- **代码现场**：分支 \`${git.branch ?? 'HEAD'}\`${git.headSha ? ` (${git.headSha})` : ''} · ${
@@ -300,6 +316,10 @@ export async function buildWorkBriefing(
     if (handoff) {
       lines.push('', '### 较早的正式交接摘要', clip(handoff.summary, 400))
     }
+  }
+
+  if (userMemoryMarkdown) {
+    lines.push('', '## 个人全局偏好（跨项目记忆）', '', userMemoryMarkdown)
   }
 
   if (hasSubstantiveContent(rules)) {
@@ -358,11 +378,13 @@ export async function buildWorkBriefing(
       rootPath: project.rootPath,
       description: project.description
     },
+    targetAgent,
     budget,
     overview,
     developmentState,
     rules,
     architecture,
+    userMemories,
     handoff,
     fallbackHandoff,
     git,

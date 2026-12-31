@@ -47,7 +47,54 @@ async function main(): Promise<void> {
         process.env.AGENT_SWITCH_DSH_HOME || process.env.CAS_DSH_HOME || undefined
     }
   })
-  await server.connect(new StdioServerTransport())
+  const transport = new StdioServerTransport()
+  await server.connect(transport)
+
+  let shuttingDown = false
+  const shutdown = (reason: string, exitCode = 0): void => {
+    if (shuttingDown) return
+    shuttingDown = true
+    process.removeListener('SIGINT', onSigint)
+    process.removeListener('SIGTERM', onSigterm)
+    process.stdin.removeListener('end', onStdinEnd)
+    process.stdin.removeListener('close', onStdinClose)
+
+    // Safety timer so shutdown never hangs indefinitely if a transport close stalls
+    const forceTimer = setTimeout(() => {
+      try {
+        db.close()
+      } catch {
+        /* ignore */
+      }
+      process.exit(exitCode)
+    }, 1500)
+    forceTimer.unref()
+
+    Promise.resolve()
+      .then(() => server.close())
+      .catch((e) => {
+        console.error(`agent-switch-mcp: close error on ${reason}:`, e)
+      })
+      .finally(() => {
+        clearTimeout(forceTimer)
+        try {
+          db.close()
+        } catch {
+          /* ignore */
+        }
+        process.exit(exitCode)
+      })
+  }
+
+  const onSigint = (): void => shutdown('SIGINT', 0)
+  const onSigterm = (): void => shutdown('SIGTERM', 0)
+  const onStdinEnd = (): void => shutdown('stdin-end', 0)
+  const onStdinClose = (): void => shutdown('stdin-close', 0)
+
+  process.on('SIGINT', onSigint)
+  process.on('SIGTERM', onSigterm)
+  process.stdin.on('end', onStdinEnd)
+  process.stdin.on('close', onStdinClose)
 }
 
 main().catch((e) => {

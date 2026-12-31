@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import type { NormalizedConversation, NormalizedMessage, NormalizedPart, SourceSummary } from '../model'
-import { makeTitle, normalizePath, type ScanCache } from './codex'
+import { makeTitle, normalizePath, readFilePrefix, type ScanCache } from './codex'
 
 interface SummaryMeta {
   title: string
@@ -56,9 +56,27 @@ function parseIsoMs(raw: string): number {
   return Date.parse(normalized) || 0
 }
 
+const summariesCache = new Map<
+  string,
+  { mtimeMs: number; size: number; map: Map<string, SummaryMeta> }
+>()
+
 function readSummariesMeta(dbPath: string): Map<string, SummaryMeta> {
+  if (!existsSync(dbPath)) return new Map()
+  let stMtime = 0
+  let stSize = 0
+  try {
+    const st = statSync(dbPath)
+    stMtime = st.mtimeMs
+    stSize = st.size
+    const cached = summariesCache.get(dbPath)
+    if (cached && cached.mtimeMs === stMtime && cached.size === stSize) {
+      return cached.map
+    }
+  } catch {
+    /* fall through */
+  }
   const map = new Map<string, SummaryMeta>()
-  if (!existsSync(dbPath)) return map
   let db: DatabaseSync | null = null
   try {
     db = new DatabaseSync(dbPath, { readOnly: true })
@@ -79,6 +97,9 @@ function readSummariesMeta(dbPath: string): Map<string, SummaryMeta> {
         isSubagent: Boolean(parent) || depth > 0
       })
     }
+    if (stMtime || stSize) {
+      summariesCache.set(dbPath, { mtimeMs: stMtime, size: stSize, map })
+    }
   } catch {
     /* summaries db missing or locked: continue with filesystem-only discovery */
   } finally {
@@ -93,8 +114,7 @@ function readSummariesMeta(dbPath: string): Map<string, SummaryMeta> {
 
 function firstLineType(transcriptPath: string): string {
   try {
-    const buf = readFileSync(transcriptPath)
-    const head = new TextDecoder().decode(buf.subarray(0, 16_384))
+    const head = readFilePrefix(transcriptPath, 16_384).toString('utf8')
     const firstLine = head.split(/\r?\n/).find((l) => l.trim().length > 0)
     if (!firstLine) return ''
     const parsed = JSON.parse(firstLine) as { type?: string }
@@ -144,15 +164,28 @@ export function listAntigravitySessions(
 
     let resolvedCwd = meta?.cwd ?? ''
     const hit = cache?.[transcriptPath]
-    if (!meta && !(hit && hit.mtimeMs === stMtime && hit.size === stSize)) {
-      if (firstLineType(transcriptPath) === 'SYSTEM_MESSAGE') continue
-    } else if (!resolvedCwd && hit && hit.mtimeMs === stMtime && hit.size === stSize) {
+    const cacheValid = Boolean(hit && hit.mtimeMs === stMtime && hit.size === stSize)
+    let isSubagent = Boolean(cacheValid && hit?.isSubagent)
+
+    if (!meta && !cacheValid) {
+      if (firstLineType(transcriptPath) === 'SYSTEM_MESSAGE') {
+        isSubagent = true
+      }
+    } else if (!resolvedCwd && cacheValid && hit) {
       resolvedCwd = hit.cwd
     }
 
     if (cache) {
-      cache[transcriptPath] = { mtimeMs: stMtime, size: stSize, cwd: resolvedCwd }
+      cache[transcriptPath] = {
+        ...hit,
+        mtimeMs: stMtime,
+        size: stSize,
+        cwd: resolvedCwd,
+        ...(isSubagent ? { isSubagent: true } : { isSubagent: undefined })
+      }
     }
+
+    if (isSubagent) continue
 
     if (wantCwd && (!resolvedCwd || normalizePath(resolvedCwd) !== wantCwd)) continue
 

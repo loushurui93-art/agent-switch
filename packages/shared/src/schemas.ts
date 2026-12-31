@@ -41,6 +41,20 @@ export const CONTEXT_TYPES = [
 ] as const
 export type ContextType = (typeof CONTEXT_TYPES)[number]
 
+/** Global cross-project user memory categories. */
+export const USER_MEMORY_CATEGORIES = [
+  'coding',
+  'communication',
+  'tools',
+  'workflow',
+  'other'
+] as const
+export type UserMemoryCategory = (typeof USER_MEMORY_CATEGORIES)[number]
+
+/** Lifecycle statuses for recorded technical decisions. */
+export const DECISION_STATUSES = ['active', 'superseded'] as const
+export type DecisionStatus = (typeof DECISION_STATUSES)[number]
+
 export const ProjectCreateSchema = z.object({
   name: z.string().trim().min(1).max(200),
   rootPath: z.string().trim().min(1),
@@ -125,6 +139,7 @@ export const ConversationAssignSchema = z.object({
 export const ConversationResumePackSchema = z.object({
   conversationId: z.string().min(1),
   projectId: z.string().min(1).optional(),
+  targetAgent: z.string().max(100).optional(),
   maxMessages: z.number().int().min(2).max(50).optional(),
   includeTools: z.boolean().optional(),
   includeProjectContext: z.boolean().optional()
@@ -158,7 +173,8 @@ export const AgentActionSchema = McpPlanSchema.extend({
 export const QuickRelaySchema = z.object({
   projectId: z.string().min(1).optional(),
   conversationId: z.string().min(1).optional(),
-  targetAgent: z.string().max(100).optional()
+  targetAgent: z.string().max(100).optional(),
+  copyToClipboard: z.boolean().optional()
 })
 
 export const DecisionCreateSchema = ProjectIdSchema.extend({
@@ -166,9 +182,45 @@ export const DecisionCreateSchema = ProjectIdSchema.extend({
   summary: z.string().max(5_000).optional()
 })
 
+export const DecisionStatusUpdateSchema = ProjectIdSchema.extend({
+  id: z.string().min(1),
+  status: z.enum(DECISION_STATUSES)
+})
+
+export const UserMemorySaveSchema = z.object({
+  id: z.string().min(1).optional(),
+  category: z.enum(USER_MEMORY_CATEGORIES),
+  key: z.string().trim().max(120).optional(),
+  title: z.string().trim().max(200).optional(),
+  content: z.string().trim().min(1).max(4000),
+  enabled: z.boolean().optional()
+})
+
+export const UserMemoryDeleteSchema = z.object({
+  id: z.string().min(1)
+})
+
+export const AgentIdOnlySchema = z.object({
+  agentId: AgentKindSchema
+})
+
+export const DoctorFixSchema = z.object({
+  checkId: z.string().min(1).max(120).optional(),
+  agentId: AgentKindSchema.optional()
+})
+
+export const ClipboardWriteSchema = z.object({
+  text: z.string()
+})
+
+export const BackupDeleteSchema = z.object({
+  name: z.string().min(1).max(200)
+})
+
 export const PrefsSaveSchema = z.object({
   theme: z.enum(['light', 'dark', 'system']).optional(),
   minimizeToTray: z.boolean().optional(),
+  launchAtLogin: z.boolean().optional(),
   quickRelayShortcut: z.string().max(80).optional()
 })
 

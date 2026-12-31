@@ -8,10 +8,18 @@ export {
   AGENT_KINDS,
   TASK_STATUSES,
   CONTEXT_TYPES,
+  USER_MEMORY_CATEGORIES,
+  DECISION_STATUSES,
   GLOBAL_PROJECT_ID,
   GLOBAL_SERVER_NAME
 } from './schemas'
-export type { AgentKind, TaskStatus, ContextType } from './schemas'
+export type {
+  AgentKind,
+  TaskStatus,
+  ContextType,
+  UserMemoryCategory,
+  DecisionStatus
+} from './schemas'
 
 export const APP_DIR_NAME = '.agent-switch'
 export const LEGACY_APP_DIR_NAME = '.agent-sync'

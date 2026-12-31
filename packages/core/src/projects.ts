@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { SELECTS, type Db, type ProjectRow } from '@agent-switch/database'
-import { appError, nowIso } from '@agent-switch/shared'
+import { appError, GLOBAL_PROJECT_ID, nowIso } from '@agent-switch/shared'
 import { hashText } from './hash'
 import { logAudit } from './audit'
 import {
@@ -212,10 +212,17 @@ export function removeProject(db: Db, id: string): void {
       'tasks',
       'handoffs',
       'decisions',
-      'project_agents'
+      'project_agents',
+      'file_events',
+      'sync_states'
     ]) {
       db.run(`DELETE FROM ${table} WHERE project_id = ?`, [id])
     }
+    // conversations.project_id is NOT NULL; reassign orphans to GLOBAL_PROJECT_ID
+    db.run('UPDATE conversations SET project_id = ? WHERE project_id = ?', [
+      GLOBAL_PROJECT_ID,
+      id
+    ])
     db.run('DELETE FROM projects WHERE id = ?', [id])
   })
   logAudit(db, {

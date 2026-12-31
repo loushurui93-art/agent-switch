@@ -6,7 +6,7 @@
  * (guide §7.3: FKs on, transactional writes, migration-managed schema).
  */
 
-import { DatabaseSync, type SQLInputValue, type StatementResultingChanges } from 'node:sqlite'
+import { DatabaseSync, type SQLInputValue, type StatementResultingChanges, type StatementSync } from 'node:sqlite'
 import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -52,6 +52,8 @@ export interface Db {
   close(): void
 }
 
+const MAX_STMT_CACHE = 128
+
 export function createDatabase(path: string): Db {
   if (path !== ':memory:') {
     mkdirSync(dirname(path), { recursive: true })
@@ -61,29 +63,68 @@ export function createDatabase(path: string): Db {
   sqlite.exec('PRAGMA busy_timeout = 5000')
   sqlite.exec('PRAGMA synchronous = NORMAL')
   sqlite.exec('PRAGMA foreign_keys = ON')
+  sqlite.exec('PRAGMA temp_store = MEMORY')
+  sqlite.exec('PRAGMA cache_size = -16000')
+
+  const stmtCache = new Map<string, StatementSync>()
+  const prepare = (sql: string): StatementSync => {
+    const cached = stmtCache.get(sql)
+    if (cached) {
+      // Refresh insertion order for lightweight LRU eviction
+      stmtCache.delete(sql)
+      stmtCache.set(sql, cached)
+      return cached
+    }
+    const stmt = sqlite.prepare(sql)
+    if (stmtCache.size >= MAX_STMT_CACHE) {
+      const oldest = stmtCache.keys().next().value
+      if (oldest !== undefined) stmtCache.delete(oldest)
+    }
+    stmtCache.set(sql, stmt)
+    return stmt
+  }
+
+  let txDepth = 0
 
   const wrap: Db = {
     all<T>(sql: string, params: SQLInputValue[] = []): T[] {
-      return sqlite.prepare(sql).all(...params) as T[]
+      return prepare(sql).all(...params) as T[]
     },
     get<T>(sql: string, params: SQLInputValue[] = []): T | undefined {
-      return sqlite.prepare(sql).get(...params) as T | undefined
+      return prepare(sql).get(...params) as T | undefined
     },
     run(sql: string, params: SQLInputValue[] = []) {
-      return sqlite.prepare(sql).run(...params)
+      return prepare(sql).run(...params)
     },
     exec(sql: string): void {
       sqlite.exec(sql)
     },
     transaction<T>(fn: () => T): T {
-      sqlite.exec('BEGIN IMMEDIATE')
+      const sp = `sp_${txDepth}`
+      if (txDepth === 0) {
+        sqlite.exec('BEGIN IMMEDIATE')
+      } else {
+        sqlite.exec(`SAVEPOINT ${sp}`)
+      }
+      txDepth += 1
       try {
         const out = fn()
-        sqlite.exec('COMMIT')
+        txDepth -= 1
+        if (txDepth === 0) {
+          sqlite.exec('COMMIT')
+        } else {
+          sqlite.exec(`RELEASE SAVEPOINT ${sp}`)
+        }
         return out
       } catch (e) {
+        txDepth -= 1
         try {
-          sqlite.exec('ROLLBACK')
+          if (txDepth === 0) {
+            sqlite.exec('ROLLBACK')
+          } else {
+            sqlite.exec(`ROLLBACK TO SAVEPOINT ${sp}`)
+            sqlite.exec(`RELEASE SAVEPOINT ${sp}`)
+          }
         } catch {
           /* already rolled back */
         }
@@ -91,11 +132,18 @@ export function createDatabase(path: string): Db {
       }
     },
     close(): void {
+      stmtCache.clear()
+      try {
+        sqlite.exec('PRAGMA optimize')
+      } catch {
+        /* ignore optimize errors on close (e.g. read-only handles) */
+      }
       sqlite.close()
     }
   }
 
   migrate(wrap)
+  stmtCache.clear()
   return wrap
 }
 

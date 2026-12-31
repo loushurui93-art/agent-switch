@@ -20,7 +20,7 @@ import { join } from 'node:path'
 import zlib from 'node:zlib'
 import { decompress as fzstdDecompress } from 'fzstd'
 import type { NormalizedConversation, NormalizedMessage, NormalizedPart, SourceSummary } from '../model'
-import { makeTitle, normalizePath, type ScanCache } from './codex'
+import { makeTitle, normalizePath, readFilePrefix, type ScanCache } from './codex'
 
 const ZSTD_MAGIC = 0xfd2fb528
 const SKIPPABLE_MIN = 0x184d2a50
@@ -112,12 +112,37 @@ function decompressZstdSlice(slice: Buffer): Buffer {
 }
 
 export function readDshLogText(abs: string, maxFrames = Number.POSITIVE_INFINITY): string {
-  const bytes = readFileSync(abs)
   if (!abs.endsWith('.zstd')) {
-    const slice =
-      maxFrames === 1 && bytes.length > 65_536 ? bytes.subarray(0, 65_536) : bytes
-    return slice.toString('utf8')
+    if (maxFrames === 1) {
+      return readFilePrefix(abs, 65_536).toString('utf8')
+    }
+    return readFileSync(abs).toString('utf8')
   }
+  let bytes: Buffer
+  if (maxFrames === 1) {
+    // Bounded header probe for large multi-frame logs: frame 0 is normally < 64 KB
+    const probeSizes = [65_536, 262_144, 1_048_576]
+    let foundFrames: ZstdFrameRange[] = []
+    bytes = Buffer.alloc(0)
+    for (const limit of probeSizes) {
+      bytes = readFilePrefix(abs, limit)
+      foundFrames = scanZstdFrames(bytes, 1)
+      if (foundFrames.length > 0 || bytes.length < limit) break
+    }
+    if (foundFrames.length === 0) {
+      bytes = readFileSync(abs)
+      foundFrames = scanZstdFrames(bytes, 1)
+    }
+    if (foundFrames.length === 0) return ''
+    try {
+      return decompressZstdSlice(bytes.subarray(foundFrames[0].start, foundFrames[0].end)).toString(
+        'utf8'
+      )
+    } catch {
+      return ''
+    }
+  }
+  bytes = readFileSync(abs)
   const frames = scanZstdFrames(bytes, maxFrames)
   if (frames.length === 0) return ''
   const parts: Buffer[] = []
@@ -137,10 +162,28 @@ interface ProjCacheMeta {
   lastPromptAt: number
 }
 
+const projCacheMemo = new Map<
+  string,
+  { mtimeMs: number; size: number; map: Map<string, ProjCacheMeta> }
+>()
+
 function readProjCache(dshHome: string): Map<string, ProjCacheMeta> {
-  const map = new Map<string, ProjCacheMeta>()
   const p = join(dshHome, 'storages', 'session_projcache.json')
-  if (!existsSync(p)) return map
+  if (!existsSync(p)) return new Map()
+  let stMtime = 0
+  let stSize = 0
+  try {
+    const st = statSync(p)
+    stMtime = st.mtimeMs
+    stSize = st.size
+    const cached = projCacheMemo.get(p)
+    if (cached && cached.mtimeMs === stMtime && cached.size === stSize) {
+      return cached.map
+    }
+  } catch {
+    /* fall through */
+  }
+  const map = new Map<string, ProjCacheMeta>()
   try {
     const parsed = JSON.parse(readFileSync(p, 'utf8')) as {
       tables?: {
@@ -163,6 +206,9 @@ function readProjCache(dshHome: string): Map<string, ProjCacheMeta> {
         cwd: String(entry.identity?.cwd ?? '').trim(),
         lastPromptAt: Number(entry.rows?.sessionListMetadata?.val?.lastPromptAt ?? 0) || 0
       })
+    }
+    if (stMtime || stSize) {
+      projCacheMemo.set(p, { mtimeMs: stMtime, size: stSize, map })
     }
   } catch {
     /* ignore missing or unreadable projcache */
@@ -266,15 +312,33 @@ export function listDeepSeekHarnessSessions(
 
       const hit = cache?.[best]
       if (hit && hit.mtimeMs === stMtime && hit.size === stSize) {
+        if (hit.isSubagent) continue
         if (!resolvedCwd) resolvedCwd = hit.cwd
       } else {
         const header = readDshHeader(best)
         if (!header) continue
-        if (header.delegationDepth > 0) continue
+        if (header.delegationDepth > 0) {
+          if (cache) {
+            cache[best] = {
+              ...hit,
+              mtimeMs: stMtime,
+              size: stSize,
+              cwd: resolvedCwd || header.cwd,
+              isSubagent: true
+            }
+          }
+          continue
+        }
         if (header.id) sessionId = header.id
         if (!resolvedCwd) resolvedCwd = header.cwd
         if (cache) {
-          cache[best] = { mtimeMs: stMtime, size: stSize, cwd: resolvedCwd }
+          cache[best] = {
+            ...hit,
+            mtimeMs: stMtime,
+            size: stSize,
+            cwd: resolvedCwd,
+            isSubagent: undefined
+          }
         }
       }
 

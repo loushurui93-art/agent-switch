@@ -1,18 +1,21 @@
 /**
  * Application services in the main process: database bootstrap + the IPC
  * surface. Every handler validates its input with Zod and returns the
- * uniform IpcResult envelope; AppError codes pass through unchanged
- * (guide §15.1, §24.2).
+ * uniform IpcResult envelope; AppError codes pass through unchanged and raw
+ * stack traces are never sent to the renderer.
  */
 
-import { app, dialog, ipcMain } from 'electron'
+import { app, clipboard, dialog, ipcMain } from 'electron'
 import { join } from 'path'
+import { z } from 'zod'
 import { createDatabase, type Db } from '@agent-switch/database'
 import { sanitizeStoredCodexConversations } from '@agent-switch/conversation'
 import * as core from '@agent-switch/core'
 import {
   AgentActionSchema,
+  AgentIdOnlySchema,
   appError,
+  ClipboardWriteSchema,
   ContextGetSchema,
   ContextSaveSchema,
   ConversationAssignSchema,
@@ -24,6 +27,8 @@ import {
   ConversationSyncAllSchema,
   ConversationToHandoffSchema,
   DecisionCreateSchema,
+  DecisionStatusUpdateSchema,
+  DoctorFixSchema,
   McpPlanSchema,
   OptionalProjectIdSchema,
   PrefsSaveSchema,
@@ -34,24 +39,36 @@ import {
   RulesPlanSchema,
   TaskCreateSchema,
   TaskUpdateSchema,
+  USER_MEMORY_CATEGORIES,
+  UserMemoryDeleteSchema,
+  UserMemorySaveSchema,
   type IpcResult
 } from '@agent-switch/shared'
 import {
   agentsStatus,
   applyMcp,
+  applyProjectRulesSafe,
   applyRules,
   cleanupMcpConfigs,
   connectAllDetectedAgents,
+  disconnectAgent,
   planMcp,
   planRules
 } from './agents'
 import * as conversationsMod from './conversations'
 import * as filesMod from './files'
 import { restartMonitors } from './files'
-import { runDoctor } from './doctor'
+import { applyDoctorFix, runDoctor } from './doctor'
 import { loadPrefs, savePrefs } from './prefs'
 import { migrateLegacyUserData } from './migrate'
-import { applyRuntimePrefs, hideQuickRelayWindow, showMainWindow } from './index'
+import {
+  applyRuntimePrefs,
+  getShortcutStatus,
+  hideQuickRelayWindow,
+  openQuickRelayWindow,
+  refreshTrayMenu,
+  showMainWindow
+} from './index'
 
 let handle: Db | null = null
 
@@ -106,9 +123,12 @@ function ok<T>(data: T): IpcResult<T> {
 function err(e: unknown): IpcResult<never> {
   if (e && typeof e === 'object' && 'code' in e && 'message' in e) {
     const ae = e as { code: string; message: string }
-    return { ok: false, error: { code: ae.code, message: ae.message } }
+    return { ok: false, error: { code: String(ae.code), message: String(ae.message) } }
   }
-  return { ok: false, error: { code: 'INTERNAL', message: String(e) } }
+  return {
+    ok: false,
+    error: { code: 'INTERNAL', message: e instanceof Error ? e.message : String(e) }
+  }
 }
 
 /** Wrap a handler: Zod-validate the input, envelope the result. */
@@ -123,7 +143,7 @@ function on<S>(
       return ok((await fn(input)) as never)
     } catch (e) {
       if (e instanceof Error && e.name === 'ZodError') {
-        return err(appError('INVALID_INPUT', e.message))
+        return err(appError('INVALID_INPUT', '请求参数格式不正确'))
       }
       return err(e)
     }
@@ -132,13 +152,42 @@ function on<S>(
 
 const Passthrough = { parse: (x: unknown) => (x ?? {}) as Record<string, never> }
 
+const DecisionsListSchema = ProjectIdSchema.extend({
+  includeSuperseded: z.boolean().optional()
+})
+
+const UserMemoryListSchema = z
+  .object({
+    enabledOnly: z.boolean().optional(),
+    category: z.enum(USER_MEMORY_CATEGORIES).optional()
+  })
+  .optional()
+  .transform((v) => v ?? {})
+
+const DiscoverWorkspacesSchema = z
+  .object({
+    limit: z.number().int().min(1).max(50).optional()
+  })
+  .optional()
+  .transform((v) => v ?? {})
+
 export function registerIpc(): void {
   on('projects:list', Passthrough, () => core.listProjects(db()))
   on('projects:create', ProjectCreateSchema, (input) => {
     const p = core.createProject(db(), input)
+    try {
+      conversationsMod.rebindGlobalConversations(db())
+    } catch (e) {
+      console.warn('[main] post-create rebind failed:', e)
+    }
+    try {
+      applyProjectRulesSafe(p.id)
+    } catch (e) {
+      console.warn('[main] post-create rules merge skipped:', e)
+    }
     void restartMonitors(db)
-    // first auto-import for the new project (cheap scan; slight delay so the
-    // UI renders first — a cold codex scan can take a few seconds)
+    // First auto-import for the new project (cheap scan; slight delay so the
+    // UI renders first — a cold scan can take a few seconds)
     setTimeout(() => {
       try {
         void conversationsMod.importForProject(db(), p.id, { force: false })
@@ -182,14 +231,25 @@ export function registerIpc(): void {
     applyRules(input.projectId, input.expectedHash, input.agentId)
   )
   on('agents:planMcp', McpPlanSchema, (input) => planMcp(input.agentId, input.projectId))
-  on('agents:applyMcp', AgentActionSchema, (input) =>
-    applyMcp(input.agentId, input.expectedHash, input.projectId)
-  )
-  on('agents:connectAll', OptionalProjectIdSchema, (input) =>
-    connectAllDetectedAgents(input.projectId)
-  )
+  on('agents:applyMcp', AgentActionSchema, (input) => {
+    const res = applyMcp(input.agentId, input.expectedHash, input.projectId)
+    refreshTrayMenu()
+    return res
+  })
+  on('agents:connectAll', OptionalProjectIdSchema, (input) => {
+    const res = connectAllDetectedAgents(input.projectId)
+    refreshTrayMenu()
+    return res
+  })
+  on('agents:disconnect', AgentIdOnlySchema, (input) => {
+    const res = disconnectAgent(input.agentId)
+    refreshTrayMenu()
+    return res
+  })
 
-  on('decisions:list', ProjectIdSchema, (input) => core.listDecisions(db(), input.projectId))
+  on('decisions:list', DecisionsListSchema, (input) =>
+    core.listDecisions(db(), input.projectId, { includeSuperseded: input.includeSuperseded })
+  )
   on('decisions:create', DecisionCreateSchema, (input) =>
     core.recordDecision(db(), {
       projectId: input.projectId,
@@ -198,21 +258,42 @@ export function registerIpc(): void {
       actor: { type: 'user' }
     })
   )
+  on('decisions:updateStatus', DecisionStatusUpdateSchema, (input) =>
+    core.updateDecisionStatus(db(), input.projectId, input.id, input.status)
+  )
+
+  on('userMemory:list', UserMemoryListSchema, (input) => core.listUserMemories(db(), input))
+  on('userMemory:save', UserMemorySaveSchema, (input) => core.saveUserMemory(db(), input))
+  on('userMemory:delete', UserMemoryDeleteSchema, (input) => ({
+    deleted: core.deleteUserMemory(db(), input.id)
+  }))
+
+  on('clipboard:write', ClipboardWriteSchema, (input) => {
+    clipboard.writeText(input.text)
+    return { ok: true }
+  })
 
   on('conv:briefing', ProjectIdSchema, (input) =>
     conversationsMod.getProjectBriefing(db(), input.projectId)
   )
   on('conv:quickRelay', QuickRelaySchema, (input) => conversationsMod.buildQuickRelay(db(), input))
+  on('conv:discoverWorkspaces', DiscoverWorkspacesSchema, (input) =>
+    conversationsMod.discoverRecentWorkspaces(db(), input.limit)
+  )
 
-  on('prefs:get', Passthrough, () => loadPrefs())
+  on('prefs:get', Passthrough, () => ({ ...loadPrefs(), ...getShortcutStatus() }))
   on('prefs:save', PrefsSaveSchema, (input) => {
     const next = savePrefs(input)
     applyRuntimePrefs(next)
-    return next
+    return { ...next, ...getShortcutStatus() }
   })
 
   on('window:hideQuickRelay', Passthrough, () => {
     hideQuickRelayWindow()
+    return true
+  })
+  on('window:openQuickRelay', Passthrough, () => {
+    openQuickRelayWindow()
     return true
   })
   on('window:showMain', Passthrough, () => {
@@ -255,4 +336,9 @@ export function registerIpc(): void {
 
   on('handoffs:latest', ProjectIdSchema, (input) => core.getLatestHandoff(db(), input.projectId))
   on('doctor:run', Passthrough, async () => runDoctor())
+  on('doctor:fix', DoctorFixSchema, async (input) => {
+    const res = await applyDoctorFix(input)
+    refreshTrayMenu()
+    return res
+  })
 }

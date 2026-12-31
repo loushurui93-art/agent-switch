@@ -9,7 +9,7 @@
  */
 
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -127,7 +127,9 @@ function seedZcodeHome(cwd: string): string {
 }
 
 describe('mcp server', () => {
-  it('starts and lists all 15 tools with schemas', async () => {
+  it('starts, exposes instructions, and lists all 17 tools with schemas', async () => {
+    expect(client.getInstructions()).toContain('get_work_briefing')
+    expect(client.getInstructions()).toContain('get_user_preferences')
     const tools = await client.listTools()
     expect(tools.tools.map((t) => t.name).sort()).toEqual([
       'create_handoff',
@@ -136,6 +138,7 @@ describe('mcp server', () => {
       'get_current_tasks',
       'get_latest_handoff',
       'get_project_context',
+      'get_user_preferences',
       'get_work_briefing',
       'list_projects',
       'list_recent_conversations',
@@ -144,7 +147,8 @@ describe('mcp server', () => {
       'search_context',
       'search_conversations',
       'update_project_context',
-      'update_task'
+      'update_task',
+      'update_user_preference'
     ])
     for (const t of tools.tools) {
       expect(t.inputSchema).toBeTruthy()
@@ -161,8 +165,9 @@ describe('mcp server', () => {
 
     const ctx = (await call('get_project_context', {
       sections: ['overview']
-    })) as { sections: Record<string, string>; version: number }
+    })) as { sections: Record<string, string>; versions: Record<string, number>; version: number }
     expect(ctx.sections.overview).toContain('Project Overview')
+    expect(ctx.versions.overview).toBe(1)
 
     const updated = (await call('update_project_context', {
       section: 'development-state',
@@ -371,6 +376,101 @@ describe('mcp server', () => {
     await expect(call('get_project_context', { project_id: p2 })).rejects.toThrow(/PERMISSION_DENIED/)
     await expect(call('get_project_context', { project_path: root2 })).rejects.toThrow(
       /PERMISSION_DENIED/
+    )
+  })
+
+  it('supports get_user_preferences and update_user_preference', async () => {
+    const saved = (await call('update_user_preference', {
+      category: 'coding',
+      title: 'TypeScript strict',
+      content: 'Always keep strict mode enabled.'
+    })) as { preference: { id: string; enabled: boolean }; by: string }
+    expect(saved.by).toBe('codex')
+    expect(saved.preference.enabled).toBe(true)
+
+    const disabled = (await call('update_user_preference', {
+      category: 'other',
+      content: 'Temporarily disabled note',
+      enabled: false
+    })) as { preference: { id: string } }
+    expect(disabled.preference.id).toBeTruthy()
+
+    const enabledOnly = (await call('get_user_preferences')) as {
+      preferences: Array<{ id: string }>
+      markdown: string
+    }
+    expect(enabledOnly.preferences).toHaveLength(1)
+    expect(enabledOnly.markdown).toContain('Always keep strict mode enabled.')
+
+    const all = (await call('get_user_preferences', { include_disabled: true })) as {
+      preferences: Array<{ id: string }>
+    }
+    expect(all.preferences).toHaveLength(2)
+  })
+
+  it('refreshes single conversation inside get_conversation and supports enhanced search_context', async () => {
+    const chome = seedCodexHome(root1)
+    const gc = await connect({
+      agentId: 'zcode',
+      liveSync: {
+        codexHome: chome,
+        zcodeHome: join(chome, 'missing-zcode'),
+        claudeHome: join(chome, 'missing-claude'),
+        antigravityHome: join(chome, 'missing-agy'),
+        deepseekHarnessHome: join(chome, 'missing-dsh')
+      }
+    })
+
+    const recent = (await call('list_recent_conversations', { refresh: true }, gc)) as {
+      conversations: Array<{ id: string; sourcePath: string }>
+    }
+    expect(recent.conversations).toHaveLength(1)
+    const convId = recent.conversations[0].id
+    const srcPath = recent.conversations[0].sourcePath
+
+    // Append a new reply directly to the source rollout file
+    writeFileSync(
+      srcPath,
+      JSON.stringify({
+        timestamp: '2026-12-11T10:05:00.000Z',
+        type: 'response_item',
+        payload: {
+          type: 'message',
+          role: 'assistant',
+          content: [{ type: 'output_text', text: 'Appended live update.' }]
+        }
+      }) + '\n',
+      { flag: 'a', encoding: 'utf8' }
+    )
+    const future = new Date(Date.now() + 10_000)
+    utimesSync(srcPath, future, future)
+
+    const detail = (await call('get_conversation', { conversation_id: convId }, gc)) as {
+      refresh: { refreshed: boolean; updated: boolean }
+      messages: Array<{ content: string }>
+    }
+    expect(detail.refresh.updated).toBe(true)
+    expect(detail.messages.some((m) => m.content.includes('Appended live update.'))).toBe(true)
+
+    const sc = (await call(
+      'search_context',
+      {
+        project_path: root1,
+        query: 'oauth callback',
+        include_conversations: true,
+        cwd_prefix: root1,
+        dedupe_by_conversation: true,
+        refresh: false
+      },
+      gc
+    )) as {
+      conversation_hits: Array<{ conversationId: string }>
+    }
+    expect(sc.conversation_hits).toHaveLength(1)
+    expect(sc.conversation_hits[0].conversationId).toBe(convId)
+
+    await expect(call('get_conversation', { conversation_id: 'no-such-id' }, gc)).rejects.toThrow(
+      /INVALID_INPUT/
     )
   })
 })

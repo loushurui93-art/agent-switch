@@ -63,8 +63,21 @@ export interface DecisionRow {
   summary: string | null
   relativePath: string | null
   agentId: string | null
+  status: string
   decidedAt: string
   createdAt: string
+}
+
+export interface UserMemoryDbRow {
+  id: string
+  category: string
+  key: string | null
+  title: string | null
+  content: string
+  enabled: number
+  sortOrder: number
+  createdAt: string
+  updatedAt: string
 }
 
 export interface HandoffRow {

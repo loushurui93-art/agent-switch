@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { applyWrite } from '@agent-switch/adapter-common'
+import { RULES_START_MARKER, applyWrite, hasManagedRules } from '@agent-switch/adapter-common'
 import { createZcodeAdapter } from '../src'
 
 let zhome: string
@@ -16,7 +16,8 @@ beforeEach(() => {
 const CFG = {
   dbPath: 'C:/data/cas.db',
   agentId: 'zcode',
-  serverEntry: 'C:/srv/dist/start.js'
+  serverEntry: 'C:/srv/dist/start.js',
+  nodePath: 'C:/node/node.exe'
 }
 
 const USER_CONFIG = (home: string): string => join(home, 'cli', 'config.json')
@@ -32,11 +33,11 @@ describe('zcode adapter', () => {
     expect(createZcodeAdapter({ home: join(zhome, 'missing') }).detectInstallation()).toBe(false)
   })
 
-  it('writes a single global entry into USER-level config, preserving existing keys', () => {
+  it('writes a single global entry into USER-level config, handles BOM, inspects, and detects stale paths', () => {
     mkdirSync(join(zhome, 'cli'), { recursive: true })
     writeFileSync(
       USER_CONFIG(zhome),
-      JSON.stringify({ plugins: { keep: true }, mcp: { servers: { other: { command: 'x' } } } }),
+      `\uFEFF${JSON.stringify({ plugins: { keep: true }, mcp: { servers: { other: { command: 'x' } } } })}`,
       'utf8'
     )
     const a = createZcodeAdapter({ home: zhome })
@@ -47,12 +48,27 @@ describe('zcode adapter', () => {
     expect(saved.mcp.servers.other).toEqual({ command: 'x' })
     const entry = saved.mcp.servers[GLOBAL_NAME]
     expect(entry.type).toBe('stdio')
+    expect(entry.command).toBe(CFG.nodePath)
     expect(entry.args[0]).toBe(CFG.serverEntry)
     expect(entry.env.AGENT_SWITCH_DB_PATH).toBe(CFG.dbPath)
     expect(entry.env.AGENT_SWITCH_PROJECT_ID).toBeUndefined()
     // strict schema: no unknown keys
     expect(Object.keys(entry).sort()).toEqual(['args', 'command', 'env', 'type'])
     expect(a.mcpConfigStatus(root).configured).toBe(true)
+
+    const inspected = a.inspectMcpConfig?.()
+    expect(inspected?.valid).toBe(true)
+    expect(inspected?.command).toBe(CFG.nodePath)
+    expect(inspected?.args).toEqual([CFG.serverEntry])
+
+    const stale = a.mcpConfigStatus(root, undefined, {
+      command: CFG.nodePath,
+      args: [CFG.serverEntry],
+      env: { AGENT_SWITCH_DB_PATH: 'C:/moved/cas.db' }
+    })
+    expect(stale.configured).toBe(true)
+    expect(stale.needsRepair).toBe(true)
+    expect(stale.detail).toContain('env.AGENT_SWITCH_DB_PATH')
   })
 
   it('auto-cleans legacy per-project entries while upgrading to global entry', () => {
@@ -84,11 +100,25 @@ describe('zcode adapter', () => {
     expect(a.mcpConfigStatus(root).detail).toBeUndefined()
   })
 
-  it('refuses to touch an invalid JSON config', () => {
+  it('refuses to touch invalid JSON, arrays, or non-object mcp/servers fields', () => {
     mkdirSync(join(zhome, 'cli'), { recursive: true })
-    writeFileSync(USER_CONFIG(zhome), '{broken', 'utf8')
     const a = createZcodeAdapter({ home: zhome })
+
+    writeFileSync(USER_CONFIG(zhome), '{broken', 'utf8')
     expect(() => a.planMcpConfig(root, CFG)).toThrow(/not valid JSON/)
+    expect(a.mcpConfigStatus(root).needsRepair).toBe(true)
+
+    writeFileSync(USER_CONFIG(zhome), '[]', 'utf8')
+    expect(() => a.planMcpConfig(root, CFG)).toThrow(/not valid JSON/)
+    expect(a.inspectMcpConfig?.().valid).toBe(false)
+
+    writeFileSync(USER_CONFIG(zhome), JSON.stringify({ mcp: [] }), 'utf8')
+    expect(() => a.planMcpConfig(root, CFG)).toThrow(/non-object mcp field/)
+    expect(a.mcpConfigStatus(root).needsRepair).toBe(true)
+
+    writeFileSync(USER_CONFIG(zhome), JSON.stringify({ mcp: { servers: [] } }), 'utf8')
+    expect(() => a.planMcpConfig(root, CFG)).toThrow(/non-object mcp\.servers field/)
+    expect(a.mcpConfigStatus(root).needsRepair).toBe(true)
   })
 
   it('removeMcpConfig with projectId removes only legacy entry and keeps global server intact', () => {
@@ -111,12 +141,16 @@ describe('zcode adapter', () => {
     expect(existsSync(USER_CONFIG(zhome))).toBe(true)
   })
 
-  it('generates an AGENTS.md rules file', () => {
+  it('merges AGENTS.md rules file preserving user text', () => {
     const a = createZcodeAdapter({ home: zhome })
+    const agentsPath = join(root, 'AGENTS.md')
+    writeFileSync(agentsPath, '# ZCode User Rules\n', 'utf8')
     const f = a.rulesFile(root)
-    expect(f.path).toBe(join(root, 'AGENTS.md'))
-    expect(f.content).toContain('agent-switch')
+    expect(f.path).toBe(agentsPath)
+    expect(f.content).toContain('# ZCode User Rules')
+    expect(f.content).toContain(RULES_START_MARKER)
     expect(f.content).toContain('get_work_briefing')
     expect(f.content).toContain('create_handoff')
+    expect(hasManagedRules(f.content)).toBe(true)
   })
 })

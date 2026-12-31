@@ -65,6 +65,8 @@ export interface MonitorOptions {
   debounceMs?: number
   ignores?: string[]
   onEvents: FileEventCallback
+  /** Optional handler for transient filesystem/watcher errors. */
+  onError?: (error: unknown) => void
 }
 
 export interface Monitor {
@@ -76,6 +78,7 @@ export function createMonitor(opts: MonitorOptions): Monitor {
   const pending = new Map<string, FileEvent>()
   let timer: NodeJS.Timeout | null = null
   let stopped = false
+  let stopPromise: Promise<void> | null = null
 
   const flush = (): void => {
     timer = null
@@ -86,6 +89,7 @@ export function createMonitor(opts: MonitorOptions): Monitor {
   }
 
   const record = (eventType: FileEvent['eventType'], absPath: string): void => {
+    if (stopped) return
     const relPath = relative(opts.root, absPath).split(sep).join('/')
     if (!relPath || relPath.startsWith('..')) return
     if (isIgnored(relPath, opts.ignores)) return
@@ -106,12 +110,30 @@ export function createMonitor(opts: MonitorOptions): Monitor {
   watcher.on('add', (p) => record('add', p as string))
   watcher.on('change', (p) => record('change', p as string))
   watcher.on('unlink', (p) => record('unlink', p as string))
+  // Always absorb watcher 'error' events so transient Windows EPERM/EBUSY/ENOENT
+  // errors cannot crash the host process as unhandled EventEmitter errors.
+  watcher.on('error', (err) => {
+    if (!opts.onError) return
+    try {
+      opts.onError(err)
+    } catch {
+      /* never let onError crash the watcher loop */
+    }
+  })
 
   return {
     stop: async () => {
+      if (stopPromise) return stopPromise
       stopped = true
-      if (timer) clearTimeout(timer)
-      await watcher.close()
+      if (timer) {
+        clearTimeout(timer)
+        timer = null
+      }
+      pending.clear()
+      stopPromise = watcher.close().catch(() => {
+        /* ignore close errors */
+      })
+      return stopPromise
     }
   }
 }

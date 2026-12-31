@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { applyWrite } from '@agent-switch/adapter-common'
+import { RULES_START_MARKER, applyWrite, hasManagedRules } from '@agent-switch/adapter-common'
 import {
   createDeepSeekHarnessAdapter,
   extractCordisPatchBlock,
@@ -22,7 +22,8 @@ beforeEach(() => {
 const CFG = {
   dbPath: 'C:\\data\\cas.db',
   agentId: 'deepseek-harness',
-  serverEntry: 'C:\\srv\\dist\\start.js'
+  serverEntry: 'C:\\srv\\dist\\start.js',
+  nodePath: 'C:\\node\\node.exe'
 }
 
 describe('deepseek-harness adapter', () => {
@@ -39,12 +40,28 @@ describe('deepseek-harness adapter', () => {
 
     // Missing file
     expect(a.mcpConfigStatus().configured).toBe(false)
+    expect(a.inspectMcpConfig?.()).toEqual({ exists: false, valid: false })
     applyWrite(a.planMcpConfig(root, CFG))
     expect(a.mcpConfigStatus().configured).toBe(true)
     const first = readFileSync(patchPath, 'utf8')
     expect(first).toContain('@deepseek-ai/dsh-mcp-client')
     expect(first).toContain('serverName: "agent-switch"')
     expect(first).toContain('C:\\\\data\\\\cas.db')
+
+    const inspected = a.inspectMcpConfig?.()
+    expect(inspected?.valid).toBe(true)
+    expect(inspected?.command).toBe(CFG.nodePath)
+    expect(inspected?.args).toEqual([CFG.serverEntry])
+    expect(inspected?.env?.AGENT_SWITCH_DB_PATH).toBe(CFG.dbPath)
+
+    // Stale path detection
+    const stale = a.mcpConfigStatus(root, undefined, {
+      command: CFG.nodePath,
+      args: ['C:\\new\\start.js']
+    })
+    expect(stale.configured).toBe(true)
+    expect(stale.needsRepair).toBe(true)
+    expect(stale.detail).toContain('args')
 
     // Idempotent second write updates in place without duplicating markers
     applyWrite(a.planMcpConfig(root, { ...CFG, extraEnv: { ELECTRON_RUN_AS_NODE: '1' } }))
@@ -64,14 +81,58 @@ describe('deepseek-harness adapter', () => {
     expect(migrated).not.toContain('cross-agent-sync:start')
     expect(migrated).toContain('# agent-switch:start')
     expect(migrated).toContain('# user header')
+  })
 
-    // Leading comments + [] placeholder
-    writeFileSync(patchPath, '# user header\n[]\n', 'utf8')
+  it('handles YAML document separator --- and [] with trailing comment', () => {
+    const patchPath = join(dshHome, 'cordis.patch.yml')
+    const a = createDeepSeekHarnessAdapter({ home: dshHome })
+
+    writeFileSync(patchPath, '---\n[] # keep this comment\n', 'utf8')
     applyWrite(a.planMcpConfig(root, CFG))
-    const replacedEmpty = readFileSync(patchPath, 'utf8')
-    expect(replacedEmpty).toContain('# user header')
-    expect(replacedEmpty).not.toMatch(/^\[\]$/m)
-    expect(extractCordisPatchBlock(replacedEmpty)).not.toBeNull()
+    const afterInsert = readFileSync(patchPath, 'utf8')
+    expect(afterInsert).toContain('---')
+    expect(afterInsert).toContain('# keep this comment')
+    expect(afterInsert).not.toMatch(/^\[\]/m)
+    expect(a.mcpConfigStatus().configured).toBe(true)
+
+    a.removeMcpConfig()
+    const afterRemove = readFileSync(patchPath, 'utf8')
+    expect(afterRemove).toContain('---')
+    expect(afterRemove).toContain('[]')
+    expect(extractCordisPatchBlock(afterRemove)).toBeNull()
+  })
+
+  it('guards against duplicate unmanaged agent-switch entries and duplicate markers', () => {
+    const patchPath = join(dshHome, 'cordis.patch.yml')
+    const a = createDeepSeekHarnessAdapter({ home: dshHome })
+
+    const unmanaged = [
+      '- insert:',
+      '    - id: mcp-agent-switch',
+      '      name: "@deepseek-ai/dsh-mcp-client"',
+      '      config:',
+      '        serverName: "agent-switch"',
+      '        command: "node"',
+      '        args: ["old.js"]',
+      ''
+    ].join('\n')
+    writeFileSync(patchPath, unmanaged, 'utf8')
+    expect(() => a.planMcpConfig(root, CFG)).toThrow(/unmanaged agent-switch entry/)
+
+    const dupMarkers = [
+      '# agent-switch:start',
+      '- insert: []',
+      '# agent-switch:end',
+      '# agent-switch:start',
+      '- insert: []',
+      '# agent-switch:end',
+      ''
+    ].join('\n')
+    writeFileSync(patchPath, dupMarkers, 'utf8')
+    expect(() => a.planMcpConfig(root, CFG)).toThrow(/duplicate agent-switch marker/)
+    const status = a.mcpConfigStatus()
+    expect(status.configured).toBe(false)
+    expect(status.needsRepair).toBe(true)
   })
 
   it('preserves user entries including !!js expressions and rejects invalid YAML structure', () => {
@@ -121,13 +182,21 @@ describe('deepseek-harness adapter', () => {
 
     const after = readFileSync(patchPath, 'utf8')
     expect(after).toBe('# keep comment\n[]\n')
-    expect(removeCordisPatchBlock(upsertCordisPatchBlock('', '# agent-switch:start\n- insert: []\n# agent-switch:end'))).toBe('[]\n')
+    expect(
+      removeCordisPatchBlock(
+        upsertCordisPatchBlock('', '# agent-switch:start\n- insert: []\n# agent-switch:end')
+      )
+    ).toBe('[]\n')
   })
 
-  it('writes shared AGENTS.md rules file', () => {
+  it('merges shared AGENTS.md rules file preserving user content', () => {
     const a = createDeepSeekHarnessAdapter({ home: dshHome })
+    const agentsPath = join(root, 'AGENTS.md')
+    writeFileSync(agentsPath, '# Existing DSH Rules\n', 'utf8')
     const f = a.rulesFile(root)
-    expect(f.path).toBe(join(root, 'AGENTS.md'))
-    expect(f.content).toContain('managed by agent-switch')
+    expect(f.path).toBe(agentsPath)
+    expect(f.content).toContain('# Existing DSH Rules')
+    expect(f.content).toContain(RULES_START_MARKER)
+    expect(hasManagedRules(f.content)).toBe(true)
   })
 })

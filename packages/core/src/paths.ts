@@ -4,19 +4,22 @@
  * `startsWith`.
  */
 
-import { resolve, sep, dirname, join } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { appError } from '@agent-switch/shared'
 
 /** Resolve `rel` inside `root` or throw PATH_OUTSIDE_PROJECT. */
 export function resolveWithin(root: string, rel: string): string {
   const absRoot = resolve(root)
   const abs = resolve(absRoot, rel)
-  const relFromRoot = abs.length >= absRoot.length
-    ? abs.slice(absRoot.length)
-    : ''
-  // The resolved path must be the root itself or live under it (platform
-  // separator check catches `..` escapes and cross-drive tricks).
-  if (abs !== absRoot && !relFromRoot.startsWith(sep)) {
+  const relFromRoot = relative(absRoot, abs)
+  // Reject absolute results (e.g. Windows cross-drive) and parent escapes
+  // (`..` or `../...`), while allowing sibling-named legitimate files like
+  // `..notes` and avoiding sibling-dir prefix bypasses (`/foo/bar-evil`).
+  if (
+    isAbsolute(relFromRoot) ||
+    relFromRoot === '..' ||
+    relFromRoot.startsWith(`..${sep}`)
+  ) {
     throw appError(
       'PATH_OUTSIDE_PROJECT',
       `path escapes project root: ${rel}`

@@ -9,9 +9,37 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import type { NormalizedConversation, NormalizedPart, SourceSummary } from '../model'
-import { makeTitle } from './codex'
+import type {
+  NormalizedConversation,
+  NormalizedMessage,
+  NormalizedPart,
+  SourceSummary
+} from '../model'
+import { makeTitle, readFilePrefix } from './codex'
 import type { ScanCache } from './codex'
+
+const CLAUDE_WRAPPER_TAGS = [
+  'system-reminder',
+  'local-command-caveat',
+  'local-command-stdout',
+  'local-command-stderr',
+  'command-name',
+  'command-message',
+  'command-args',
+  'ide_opened_file',
+  'ide_selection',
+  'user-prompt-submit-hook'
+]
+
+/** Strip noisy internal Claude Code XML/system wrappers while preserving real prompt/reply text. */
+export function cleanClaudeText(raw: string): string {
+  let t = raw
+  for (const tag of CLAUDE_WRAPPER_TAGS) {
+    t = t.replace(new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*?<\\/${tag}>`, 'gi'), '')
+  }
+  t = t.replace(/\n{3,}/g, '\n\n')
+  return t.trim()
+}
 
 interface ClaudeLine {
   type?: string
@@ -59,7 +87,8 @@ export function listClaudeSessions(claudeHome: string, cwd?: string, cache?: Sca
       if (cache) {
         try {
           const st = statSync(abs)
-          cache[abs] = { mtimeMs: st.mtimeMs, size: st.size, cwd: meta.cwd }
+          const prev = cache[abs]
+          cache[abs] = { ...prev, mtimeMs: st.mtimeMs, size: st.size, cwd: meta.cwd }
         } catch {
           /* ignore */
         }
@@ -84,7 +113,7 @@ export function listClaudeSessions(claudeHome: string, cwd?: string, cache?: Sca
 
 export function loadClaudeSession(abs: string): NormalizedConversation {
   const text = readFileSync(abs, 'utf8')
-  const messages: NormalizedMessage2[] = []
+  const messages: NormalizedMessage[] = []
   let startedAt = 0
   let updatedAt = 0
   let cwd = ''
@@ -110,21 +139,28 @@ export function loadClaudeSession(abs: string): NormalizedConversation {
     const ts = env.timestamp ? Date.parse(env.timestamp) || 0 : 0
     if (!startedAt && ts) startedAt = ts
     if (ts > updatedAt) updatedAt = ts
-    const role = env.type === 'user' ? 'user' : 'assistant'
+    const baseRole = env.type === 'user' ? 'user' : 'assistant'
 
     if (typeof msg.content === 'string') {
-      const t = msg.content.trim()
+      const t = baseRole === 'user' ? cleanClaudeText(msg.content) : msg.content.trim()
       if (!t) continue
-      messages.push({ role, parts: [{ type: 'text', text: t }], timestamp: ts, sequence: messages.length })
+      messages.push({
+        role: baseRole,
+        parts: [{ type: 'text', text: t }],
+        timestamp: ts,
+        sequence: messages.length
+      })
       continue
     }
-    const parts: NormalizedPart[] = []
+    const nonToolParts: NormalizedPart[] = []
+    const toolResultParts: NormalizedPart[] = []
     for (const b of msg.content ?? []) {
       const bt = b.type ?? ''
-      if (bt === 'text' && b.text?.trim()) {
-        parts.push({ type: 'text', text: b.text })
+      if (bt === 'text' && typeof b.text === 'string') {
+        const cleaned = baseRole === 'user' ? cleanClaudeText(b.text) : b.text.trim()
+        if (cleaned) nonToolParts.push({ type: 'text', text: cleaned })
       } else if (bt === 'tool_use') {
-        parts.push({
+        nonToolParts.push({
           type: 'tool-call',
           toolName: b.name ?? 'tool',
           text: `[tool ${b.name ?? ''}] ${JSON.stringify(b.input ?? {}).slice(0, 200)}`
@@ -137,12 +173,39 @@ export function loadClaudeSession(abs: string): NormalizedConversation {
         else if (Array.isArray(inner.content)) {
           t = (inner.content as Array<{ text?: string }>).map((c) => c.text ?? '').join('\n')
         }
-        if (t) parts.push({ type: 'tool-result', text: `→ ${t.slice(0, 400)}` })
+        if (t) toolResultParts.push({ type: 'tool-result', text: `→ ${t.slice(0, 400)}` })
       }
       // thinking blocks intentionally dropped (internal reasoning noise)
     }
-    if (parts.length === 0) continue
-    messages.push({ role, parts, timestamp: ts, sequence: messages.length })
+
+    if (baseRole === 'user') {
+      if (toolResultParts.length > 0) {
+        messages.push({
+          role: 'tool',
+          parts: toolResultParts,
+          timestamp: ts,
+          sequence: messages.length
+        })
+      }
+      if (nonToolParts.length > 0) {
+        messages.push({
+          role: 'user',
+          parts: nonToolParts,
+          timestamp: ts,
+          sequence: messages.length
+        })
+      }
+    } else {
+      const combined = [...nonToolParts, ...toolResultParts]
+      if (combined.length > 0) {
+        messages.push({
+          role: 'assistant',
+          parts: combined,
+          timestamp: ts,
+          sequence: messages.length
+        })
+      }
+    }
   }
 
   let mtime = 0
@@ -164,17 +227,9 @@ export function loadClaudeSession(abs: string): NormalizedConversation {
   }
 }
 
-interface NormalizedMessage2 {
-  role: 'user' | 'assistant'
-  parts: NormalizedPart[]
-  timestamp: number
-  sequence: number
-}
-
 function readHeader(abs: string): { cwd: string; updated: number; title: string } {
-  // scan a bounded prefix — cwd/timestamp/title appear early in practice
-  const bytes = readFileSync(abs)
-  const text = new TextDecoder().decode(bytes.subarray(0, 1_048_576))
+  // scan a bounded prefix — cwd/timestamp/title appear early without reading huge files into RAM
+  const text = readFilePrefix(abs, 262_144).toString('utf8')
   let cwd = ''
   let title = ''
   for (const line of text.split('\n')) {

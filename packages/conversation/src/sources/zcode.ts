@@ -60,6 +60,27 @@ export function loadZcodeSession(dbPath: string, sessionId: string): NormalizedC
       )
       .all(sessionId) as Array<Record<string, unknown>>
 
+    // Single JOIN query to load all parts for this session (eliminates N+1 per message)
+    const partRowsAll = sqlite
+      .prepare(
+        'SELECT p.message_id AS messageId, p.data AS data ' +
+          'FROM part p JOIN message m ON m.id = p.message_id ' +
+          'WHERE m.session_id = ? ' +
+          'ORDER BY m.sequence, m.time_created, p.sequence, p.time_created'
+      )
+      .all(sessionId) as Array<{ messageId: unknown; data: unknown }>
+
+    const partsByMessage = new Map<string, string[]>()
+    for (const p of partRowsAll) {
+      const mid = String(p.messageId)
+      let bucket = partsByMessage.get(mid)
+      if (!bucket) {
+        bucket = []
+        partsByMessage.set(mid, bucket)
+      }
+      bucket.push(String(p.data))
+    }
+
     const out: NormalizedMessage[] = []
     for (const row of messages) {
       let data: Record<string, unknown>
@@ -79,13 +100,11 @@ export function loadZcodeSession(dbPath: string, sessionId: string): NormalizedC
       if (!keep) continue
 
       const parts: NormalizedPart[] = []
-      const partRows = sqlite
-        .prepare('SELECT data FROM part WHERE message_id = ? ORDER BY sequence, time_created')
-        .all(String(row.id)) as Array<Record<string, unknown>>
-      for (const p of partRows) {
+      const partDataList = partsByMessage.get(String(row.id)) ?? []
+      for (const rawPart of partDataList) {
         let pd: Record<string, unknown>
         try {
-          pd = JSON.parse(String(p.data)) as Record<string, unknown>
+          pd = JSON.parse(rawPart) as Record<string, unknown>
         } catch {
           continue
         }

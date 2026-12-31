@@ -3,8 +3,15 @@
  * values or thrown ApiFailures carrying the error code.
  */
 
-import type { IpcResult } from '@agent-switch/shared'
-import type { ContextDoc, DecisionRow, ProjectRow, TaskRow, WorkBriefing } from '@agent-switch/core'
+import type { IpcResult, UserMemoryCategory } from '@agent-switch/shared'
+import type {
+  ContextDoc,
+  DecisionRow,
+  ProjectRow,
+  TaskRow,
+  UserMemoryRow,
+  WorkBriefing
+} from '@agent-switch/core'
 
 export class ApiError extends Error {
   code: string
@@ -58,8 +65,24 @@ export const api = {
       expectedVersion?: number
     }) => call<TaskRow>(A.tasks.update(input))
   },
+  userMemory: {
+    list: (opts?: { enabledOnly?: boolean; category?: UserMemoryCategory }) =>
+      call<UserMemoryRow[]>(A.userMemory.list(opts)),
+    save: (input: {
+      id?: string
+      category: UserMemoryCategory
+      key?: string
+      title?: string
+      content: string
+      enabled?: boolean
+    }) => call<UserMemoryRow>(A.userMemory.save(input)),
+    delete: (id: string) => call<{ deleted: boolean }>(A.userMemory.delete(id))
+  },
   dialog: {
     pickDirectory: () => call<string | null>(A.dialog.pickDirectory())
+  },
+  clipboard: {
+    write: (text: string) => call<{ ok: true }>(A.clipboard.write(text))
   },
   agents: {
     status: (projectId?: string) => call<AgentsStatus>(A.agents.status(projectId)),
@@ -75,20 +98,28 @@ export const api = {
       call<{ target: string; backupPath: string | null }>(
         A.agents.applyMcp(agentId, expectedHash, projectId)
       ),
+    disconnect: (agentId: string) =>
+      call<{ agentId: string; removed: boolean; path?: string; detail?: string }>(
+        A.agents.disconnect(agentId)
+      ),
     connectAll: (projectId?: string) => call<ConnectAllResultItem[]>(A.agents.connectAll(projectId))
   },
   decisions: {
-    list: (projectId: string) => call<DecisionRow[]>(A.decisions.list(projectId)),
+    list: (projectId: string, opts?: { includeSuperseded?: boolean }) =>
+      call<DecisionRow[]>(A.decisions.list(projectId, opts)),
     create: (input: { projectId: string; title: string; summary?: string }) =>
-      call<DecisionRow>(A.decisions.create(input))
+      call<DecisionRow>(A.decisions.create(input)),
+    updateStatus: (input: { projectId: string; id: string; status: 'active' | 'superseded' }) =>
+      call<DecisionRow>(A.decisions.updateStatus(input))
   },
   prefs: {
-    get: () => call<AppPrefs>(A.prefs.get()),
-    save: (patch: Partial<AppPrefs>) => call<AppPrefs>(A.prefs.save(patch))
+    get: () => call<PrefsResponse>(A.prefs.get()),
+    save: (patch: Partial<AppPrefs>) => call<PrefsResponse>(A.prefs.save(patch))
   },
   window: {
     hideQuickRelay: () => call<boolean>(A.window.hideQuickRelay()),
-    showMain: () => call<boolean>(A.window.showMain())
+    showMain: () => call<boolean>(A.window.showMain()),
+    openQuickRelay: () => call<boolean>(A.window.openQuickRelay())
   },
   conv: {
     import: (
@@ -129,6 +160,8 @@ export const api = {
           }
     ) => call<ConversationRow[]>(A.conv.list(opts)),
     workspaceNames: () => call<Record<string, string>>(A.conv.workspaceNames()),
+    discoverWorkspaces: (limit?: number) =>
+      call<DiscoveredWorkspace[]>(A.conv.discoverWorkspaces(limit)),
     syncAll: (opts: { force?: boolean; limit?: number } = {}) =>
       call<GlobalSyncResult | { busy: true }>(A.conv.syncAll(opts)),
     assignProject: (conversationId: string, projectId: string) =>
@@ -136,6 +169,7 @@ export const api = {
     buildResumePack: (opts: {
       conversationId: string
       projectId?: string
+      targetAgent?: string
       maxMessages?: number
       includeTools?: boolean
       includeProjectContext?: boolean
@@ -143,8 +177,12 @@ export const api = {
     createHandoff: (opts: { conversationId: string; projectId: string; toAgent?: string }) =>
       call<HandoffRow>(A.conv.createHandoff(opts)),
     briefing: (projectId: string) => call<WorkBriefing>(A.conv.briefing(projectId)),
-    quickRelay: (opts: { projectId?: string; conversationId?: string; targetAgent?: string }) =>
-      call<QuickRelayResult>(A.conv.quickRelay(opts)),
+    quickRelay: (opts: {
+      projectId?: string
+      conversationId?: string
+      targetAgent?: string
+      copyToClipboard?: boolean
+    }) => call<QuickRelayResult>(A.conv.quickRelay(opts)),
     messages: (conversationId: string) => call<MessageRow[]>(A.conv.messages(conversationId)),
     search: (q: {
       query: string
@@ -163,14 +201,18 @@ export const api = {
   },
   data: {
     backup: () => call<{ file: string }>(A.data.backup()),
-    listBackups: () => call<Array<{ name: string; file: string }>>(A.data.listBackups()),
-    restore: (name: string) => call<{ restoredFrom: string }>(A.data.restore(name))
+    listBackups: () => call<BackupItem[]>(A.data.listBackups()),
+    restore: (name: string) => call<{ restoredFrom: string }>(A.data.restore(name)),
+    deleteBackup: (name: string) => call<{ deleted: string }>(A.data.deleteBackup(name)),
+    openBackupDir: () => call<{ opened: boolean; dir: string }>(A.data.openBackupDir())
   },
   handoffs: {
     latest: (projectId: string) => call<HandoffRow | null>(A.handoffs.latest(projectId))
   },
   doctor: {
-    run: () => call<DoctorFinding[]>(A.doctor.run())
+    run: () => call<DoctorFinding[]>(A.doctor.run()),
+    fix: (input?: { checkId?: string; agentId?: string }) =>
+      call<DoctorFixResult>(A.doctor.fix(input))
   },
   update: {
     check: () => call<UpdateState>(A.update.check()),
@@ -178,9 +220,29 @@ export const api = {
     dismiss: () => call<UpdateState>(A.update.dismiss()),
     state: () => call<UpdateState>(A.update.state()),
     install: () => call<{ installing: boolean }>(A.update.install()),
-    openRelease: (version: string) => call<boolean>(A.update.openRelease(version))
+    openRelease: (version: string) => call<boolean>(A.update.openRelease(version)),
+    onStateChanged: (cb: (state: UpdateState) => void): (() => void) => {
+      if (typeof A.update?.onStateChanged !== 'function') return () => {}
+      return A.update.onStateChanged(cb)
+    }
   },
-  appInfo: A.appInfo as { isE2E: boolean }
+  appInfo: A.appInfo as { isE2E: boolean; version?: string }
+}
+
+export type { UserMemoryCategory, UserMemoryRow }
+
+export interface DiscoveredWorkspace {
+  path: string
+  name: string
+  count: number
+  lastUpdatedAt: string | null
+}
+
+export interface BackupItem {
+  name: string
+  file: string
+  sizeBytes: number
+  mtimeMs: number
 }
 
 export interface HandoffRow {
@@ -195,10 +257,20 @@ export interface HandoffRow {
 }
 
 export interface DoctorFinding {
+  id?: string
   group: string
   name: string
   status: 'ok' | 'warn' | 'fail'
   detail?: string
+  fixable?: boolean
+  agentId?: string
+  fixLabel?: string
+}
+
+export interface DoctorFixResult {
+  fixed: boolean
+  message: string
+  findings: DoctorFinding[]
 }
 
 export type UpdateState =
@@ -235,6 +307,7 @@ export interface ResumePackResult {
   conversationTitle: string
   agentId: string
   projectName: string | null
+  targetAgent?: string | null
 }
 
 export interface ConversationRow {
@@ -300,7 +373,13 @@ export interface WritePlan {
 export interface AppPrefs {
   theme: 'light' | 'dark' | 'system'
   minimizeToTray: boolean
+  launchAtLogin?: boolean
   quickRelayShortcut: string
+}
+
+export interface PrefsResponse extends AppPrefs {
+  shortcutRegistered?: boolean
+  shortcutConflict?: string | null
 }
 
 export interface ConnectAllResultItem {
@@ -316,6 +395,9 @@ export interface QuickRelayResult {
   title: string
   sourceLabel: string
   charCount: number
+  targetAgent?: string | null
+  copied?: boolean
+  conversationId?: string | null
 }
 
 export interface AgentsStatus {
@@ -331,6 +413,7 @@ export interface AgentsStatus {
       path: string
       shadowed: boolean
       shadowedBy?: string
+      needsRepair?: boolean
       detail?: string
     }
   }>

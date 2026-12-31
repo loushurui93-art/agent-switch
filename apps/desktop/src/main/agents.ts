@@ -5,17 +5,18 @@
  *
  * Stage 1: MCP runs as a single global `agent-switch` server per agent
  * (no `projectId` required); rules files (`AGENTS.md` / `CLAUDE.md`) stay
- * per-project.
+ * per-project and use fenced managed merges so user rules are preserved.
  */
 
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
 import { app } from 'electron'
 import { join } from 'node:path'
 import {
   applyWrite,
+  hasManagedRulesFile,
   planWrite,
   type AgentAdapter,
+  type ExpectedMcpConfig,
   type WritePlan
 } from '@agent-switch/adapter-common'
 import { createZcodeAdapter } from '@agent-switch/adapter-zcode'
@@ -57,6 +58,30 @@ export function mcpConfigFor(agentId: AgentKind): Parameters<AgentAdapter['planM
   }
 }
 
+/** Build the expected launch config used to detect stale/moved connection entries. */
+export function expectedMcpFor(agentId: AgentKind): ExpectedMcpConfig {
+  const cfg = mcpConfigFor(agentId)
+  return {
+    command: cfg.nodePath ?? process.execPath,
+    args: [cfg.serverEntry],
+    env: {
+      ...(cfg.extraEnv ?? {}),
+      AGENT_SWITCH_DB_PATH: cfg.dbPath,
+      AGENT_SWITCH_AGENT_ID: cfg.agentId
+    }
+  }
+}
+
+function friendlyStatusDetail(raw?: string): string | undefined {
+  if (!raw) return undefined
+  return raw
+    .replace(/\bMCP 配置路径或参数不匹配\b/g, '连接路径已过期')
+    .replace(/\bMCP 配置条目无效\b/g, '连接配置已损坏')
+    .replace(/\bMCP\b/g, '连接')
+    .replace(/\bTOML\b/g, '配置文件')
+    .replace(/\bYAML\b/g, '配置文件')
+}
+
 export function agentsStatus(projectId?: string): unknown {
   const p = projectId ? core.getProject(db(), projectId) : null
   return {
@@ -64,16 +89,36 @@ export function agentsStatus(projectId?: string): unknown {
     agents: (Object.keys(adapters) as AgentKind[]).map((id) => {
       const a = adapters[id]
       const rulesPath = p ? a.rulesFile(p.rootPath).path : ''
+      const rawStatus = a.mcpConfigStatus(p?.rootPath, p?.id, expectedMcpFor(id))
       return {
         id,
         displayName: a.displayName,
         installed: a.detectInstallation(),
         rulesPath,
-        rulesWritten: rulesPath ? existsSync(rulesPath) : false,
-        mcp: a.mcpConfigStatus(p?.rootPath, p?.id)
+        rulesWritten: rulesPath ? hasManagedRulesFile(rulesPath) : false,
+        mcp: {
+          ...rawStatus,
+          detail: friendlyStatusDetail(rawStatus.detail)
+        }
       }
     })
   }
+}
+
+/** Count currently connected agents safely (used by dynamic tray menu). */
+export function countConnectedAgents(): number {
+  let count = 0
+  for (const id of Object.keys(adapters) as AgentKind[]) {
+    try {
+      const a = adapters[id]
+      if (!a.detectInstallation()) continue
+      const st = a.mcpConfigStatus(undefined, undefined, expectedMcpFor(id))
+      if (st.configured && !st.needsRepair) count++
+    } catch {
+      /* ignore individual adapter errors */
+    }
+  }
+  return count
 }
 
 /** Remove legacy per-project MCP entries (global server remains intact). */
@@ -94,6 +139,62 @@ export function cleanupMcpConfigs(projectId: string, rootPath = ''): void {
   }
 }
 
+export interface DisconnectAgentResult {
+  agentId: string
+  removed: boolean
+  path?: string
+  detail?: string
+}
+
+/**
+ * Safely disconnect a single agent by removing only the managed `agent-switch`
+ * entry (and any legacy keys) while preserving all unrelated user entries.
+ */
+export function disconnectAgent(agentId: AgentKind): DisconnectAgentResult {
+  const adapter = adapters[agentId]
+  const beforeStatus = adapter.mcpConfigStatus(undefined, undefined, expectedMcpFor(agentId))
+  const beforeInspected = adapter.inspectMcpConfig?.()
+  const hadEntry = beforeStatus.configured || Boolean(beforeInspected?.exists)
+
+  try {
+    adapter.removeMcpConfig()
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e)
+    return {
+      agentId,
+      removed: false,
+      path: beforeStatus.path,
+      detail: `断开失败：${msg}`
+    }
+  }
+
+  const afterInspected = adapter.inspectMcpConfig?.()
+  const afterStatus = adapter.mcpConfigStatus(undefined, undefined, expectedMcpFor(agentId))
+  const stillPresent = Boolean(afterInspected?.exists) || afterStatus.configured
+  const removed = hadEntry && !stillPresent
+
+  if (removed) {
+    core.logAudit(db(), {
+      actorType: 'user',
+      action: 'agent.mcpDisconnected',
+      targetType: 'file',
+      targetId: beforeStatus.path,
+      details: { agent: agentId, scope: 'global' }
+    })
+  }
+
+  return {
+    agentId,
+    removed,
+    path: beforeStatus.path,
+    detail: removed
+      ? `已安全断开 ${adapter.displayName}（保留了其他工具配置）`
+      : hadEntry
+        ? `${adapter.displayName} 的配置条目仍存在，请检查文件权限后重试`
+        : `${adapter.displayName} 当前未连接`
+  }
+}
+
 /** ZCode, Codex, Antigravity and DeepSeek Harness read root `AGENTS.md`; Claude Code reads `CLAUDE.md` (`@AGENTS.md`). */
 export function planRules(projectId: string, agentId?: AgentKind): WritePlan {
   const p = core.getProject(db(), projectId)
@@ -104,10 +205,39 @@ export function planRules(projectId: string, agentId?: AgentKind): WritePlan {
   return planWrite(file)
 }
 
+/**
+ * Safely merge fenced project rules (`AGENTS.md` + `CLAUDE.md`) without
+ * clobbering existing user content or `.bak` backups.
+ */
+export function applyProjectRulesSafe(projectId: string): { written: string[]; skipped: string[] } {
+  const written: string[] = []
+  const skipped: string[] = []
+
+  const targets: Array<{ agent?: AgentKind }> = [{}, { agent: 'claude-code' }]
+  for (const t of targets) {
+    const plan = planRules(projectId, t.agent)
+    if (plan.current !== null && plan.current === plan.next) {
+      skipped.push(plan.target)
+      continue
+    }
+    const res = applyWrite(plan)
+    written.push(res.target)
+    core.logAudit(db(), {
+      projectId,
+      actorType: 'user',
+      action: 'agent.rulesWritten',
+      targetType: 'file',
+      targetId: plan.target,
+      details: { agent: t.agent ?? 'shared', mode: 'safeMerge', backup: res.backupPath }
+    })
+  }
+  return { written, skipped }
+}
+
 export function applyRules(projectId: string, expectedHash: string, agentId?: AgentKind): unknown {
   const plan = planRules(projectId, agentId)
   if (hash(plan.next) !== expectedHash) {
-    throw appError('INVALID_INPUT', 'file changed since preview; review the new diff')
+    throw appError('INVALID_INPUT', '规则文件在预览后发生了变化，请重新查看对比后再确认')
   }
   const res = applyWrite(plan)
   core.logAudit(db(), {
@@ -129,7 +259,7 @@ export function planMcp(agentId: AgentKind, projectId?: string): WritePlan {
 export function applyMcp(agentId: AgentKind, expectedHash: string, projectId?: string): unknown {
   const plan = planMcp(agentId, projectId)
   if (hash(plan.next) !== expectedHash) {
-    throw appError('INVALID_INPUT', 'config changed since preview; review the new diff')
+    throw appError('INVALID_INPUT', '配置文件在预览后发生了变化，请重新查看对比后再确认')
   }
   const res = applyWrite(plan)
   core.logAudit(db(), {
@@ -152,9 +282,10 @@ export interface ConnectAllResultItem {
 }
 
 /**
- * One-click connect for every installed agent: writes the global MCP config
- * (backing up any existing file first), and optionally writes project rules
- * (`AGENTS.md` + `CLAUDE.md`) when `projectId` is provided.
+ * One-click connect for every installed agent: writes the global connection
+ * config (preserving unrelated entries and existing `.bak` files), and safely
+ * merges fenced project rules (`AGENTS.md` + `CLAUDE.md`) when `projectId` is
+ * provided.
  */
 export function connectAllDetectedAgents(projectId?: string): ConnectAllResultItem[] {
   const results: ConnectAllResultItem[] = []
@@ -172,11 +303,13 @@ export function connectAllDetectedAgents(projectId?: string): ConnectAllResultIt
       const mcpRes = applyWrite(mcpPlan)
       if (projectId && rootPath) {
         if (!sharedRulesDone) {
-          applyWrite(planRules(projectId))
+          const sharedPlan = planRules(projectId)
+          if (sharedPlan.current !== sharedPlan.next) applyWrite(sharedPlan)
           sharedRulesDone = true
         }
         if (id === 'claude-code') {
-          applyWrite(planRules(projectId, 'claude-code'))
+          const claudePlan = planRules(projectId, 'claude-code')
+          if (claudePlan.current !== claudePlan.next) applyWrite(claudePlan)
         }
       }
       core.logAudit(db(), {
