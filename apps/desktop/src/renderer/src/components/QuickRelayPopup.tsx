@@ -146,7 +146,7 @@ export default function QuickRelayPopup(): React.ReactElement {
     }
   }, [clearHideTimer])
 
-  // Keyboard shortcuts: Esc hides, 1-5 picks target AI, Enter copies immediately & hides
+  // Keyboard shortcuts: Esc hides, 1-6 picks target AI, Enter copies immediately & hides
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
@@ -213,7 +213,9 @@ export default function QuickRelayPopup(): React.ReactElement {
             <div className="text-sm font-semibold leading-tight text-[var(--text-primary)]">
               快速换个 AI 接着聊
             </div>
-            <div className="text-[11px] text-[var(--text-muted)]">按 1–5 选工具，回车直接复制</div>
+            <div className="text-[11px] text-[var(--text-muted)]">
+              按 1–{AGENT_ORDER.length} 选工具，回车直接复制
+            </div>
           </div>
         </div>
         <button
@@ -323,7 +325,7 @@ export default function QuickRelayPopup(): React.ReactElement {
         </div>
       )}
 
-      {/* Target AI buttons (1-5) */}
+      {/* Target AI buttons (1-6) */}
       <div className="flex-1 space-y-1.5 overflow-auto">
         {AGENT_ORDER.map((id, idx) => {
           const v = agentVisual(id)

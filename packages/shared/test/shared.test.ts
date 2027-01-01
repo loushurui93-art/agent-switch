@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  AGENT_KINDS,
   AgentIdOnlySchema,
+  AgentKindSchema,
   appError,
   BackupDeleteSchema,
   ClipboardWriteSchema,
@@ -76,6 +78,11 @@ describe('shared', () => {
     ).toMatchObject({ category: 'coding', content: 'Prefer concise comments' })
     expect(UserMemoryDeleteSchema.parse({ id: 'm1' })).toEqual({ id: 'm1' })
 
+    expect(AGENT_KINDS).toContain('kimi-code')
+    expect(AgentKindSchema.parse('kimi-code')).toBe('kimi-code')
+    expect(AgentIdOnlySchema.parse({ agentId: 'kimi-code' })).toEqual({
+      agentId: 'kimi-code'
+    })
     expect(AgentIdOnlySchema.parse({ agentId: 'codex' })).toEqual({
       agentId: 'codex'
     })

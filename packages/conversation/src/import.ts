@@ -20,7 +20,8 @@ export function ensureAgents(db: Db): void {
     codex: 'Codex',
     'claude-code': 'Claude Code',
     antigravity: 'Antigravity',
-    'deepseek-harness': 'DeepSeek Harness'
+    'deepseek-harness': 'DeepSeek Harness',
+    'kimi-code': 'Kimi Code'
   }
   for (const id of AGENT_IDS) {
     db.run(

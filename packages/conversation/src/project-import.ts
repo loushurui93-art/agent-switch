@@ -36,6 +36,7 @@ import {
   listDeepSeekHarnessSessions,
   loadDeepSeekHarnessSession
 } from './sources/deepseek-harness'
+import { listKimiCodeSessions, loadKimiCodeSession } from './sources/kimi-code'
 
 export interface DualImportSummary {
   zcode: ImportSummary
@@ -43,12 +44,14 @@ export interface DualImportSummary {
   claudeCode: ImportSummary
   antigravity: ImportSummary
   deepseekHarness: ImportSummary
+  kimiCode: ImportSummary
   found: {
     zcode: number
     codex: number
     claudeCode: number
     antigravity: number
     deepseekHarness: number
+    kimiCode: number
   }
 }
 
@@ -59,6 +62,7 @@ export interface ImportOptions {
   claudeHome?: string
   antigravityHome?: string
   deepseekHarnessHome?: string
+  kimiCodeHome?: string
   /** Parse every source again and replace conversations whose source grew. */
   force?: boolean
   /** Where to keep the codex scan cache (recommended: userData). */
@@ -127,6 +131,8 @@ export async function importProjectConversations(
   const claudeHome = opts.claudeHome ?? join(homedir(), '.claude')
   const agyHome = opts.antigravityHome ?? join(homedir(), '.gemini', 'antigravity')
   const dshHome = opts.deepseekHarnessHome ?? (process.env.DSH_HOME || join(homedir(), '.dsh'))
+  const kimiHome =
+    opts.kimiCodeHome ?? (process.env.KIMI_CODE_HOME?.trim() || join(homedir(), '.kimi-code'))
   const root = normalize(project.rootPath)
   // extra directories whose sessions also belong to this project
   const dirs = [root, ...(opts.matchDirs ?? []).map(normalize)]
@@ -159,9 +165,11 @@ export async function importProjectConversations(
   const aMatched = aAll.filter((t) => cwdMatches(t.cwd))
   const dAll = listDeepSeekHarnessSessions(dshHome, undefined, cache)
   const dMatched = dAll.filter((t) => cwdMatches(t.cwd))
+  const mAll = listKimiCodeSessions(kimiHome, undefined, cache)
+  const mMatched = mAll.filter((t) => cwdMatches(t.cwd))
   if (opts.scanCachePath && cache) {
     // prune entries for sources that no longer exist, then persist
-    const alive = new Set([...cAll, ...kAll, ...aAll, ...dAll].map((t) => t.sourcePath))
+    const alive = new Set([...cAll, ...kAll, ...aAll, ...dAll, ...mAll].map((t) => t.sourcePath))
     for (const p of Object.keys(cache)) {
       if (!alive.has(p)) delete cache[p]
     }
@@ -170,7 +178,12 @@ export async function importProjectConversations(
 
   // ---- chunked load + import (yields between conversations) -------------
   const totalAll =
-    zAll.length + cMatched.length + kMatched.length + aMatched.length + dMatched.length
+    zAll.length +
+    cMatched.length +
+    kMatched.length +
+    aMatched.length +
+    dMatched.length +
+    mMatched.length
   let doneAll = 0
   opts.onProgress?.({
     agent: 'all',
@@ -276,18 +289,34 @@ export async function importProjectConversations(
     }
   )
 
+  const mMeta = new Map(mMatched.map((t) => [t.externalId, t]))
+  const mSummary = await importChunked(
+    'kimi-code',
+    mMatched.map((t) => ({ externalId: t.externalId, sourcePath: t.sourcePath, cwd: t.cwd })),
+    (s) => {
+      const m = mMeta.get(s.externalId)
+      return loadKimiCodeSession(s.sourcePath, {
+        externalId: s.externalId,
+        title: m?.title || undefined,
+        cwd: m?.cwd || undefined
+      })
+    }
+  )
+
   return {
     zcode: zSummary,
     codex: cSummary,
     claudeCode: kSummary,
     antigravity: aSummary,
     deepseekHarness: dSummary,
+    kimiCode: mSummary,
     found: {
       zcode: zAll.length,
       codex: cMatched.length,
       claudeCode: kMatched.length,
       antigravity: aMatched.length,
-      deepseekHarness: dMatched.length
+      deepseekHarness: dMatched.length,
+      kimiCode: mMatched.length
     }
   }
 }

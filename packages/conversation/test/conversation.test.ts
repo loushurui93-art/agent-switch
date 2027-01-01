@@ -29,6 +29,7 @@ import {
   listAntigravitySessions,
   listConversations,
   listDeepSeekHarnessSessions,
+  listKimiCodeSessions,
   listMessages,
   listMessagesSlice,
   listRecentConversations,
@@ -36,10 +37,12 @@ import {
   loadClaudeSession,
   loadCodexThread,
   loadDeepSeekHarnessSession,
+  loadKimiCodeSession,
   loadScanCacheFile,
   loadZcodeSession,
   makeTitle,
   PARSER_VERSION,
+  readKimiCodeProjectNames,
   readZcodeProjectNames,
   rebindGlobalConversations,
   refreshSingleConversation,
@@ -331,7 +334,8 @@ describe('import + dedup + search', () => {
       codexHome: chome,
       claudeHome: join(zhome, 'no-claude'),
       antigravityHome: join(zhome, 'no-agy'),
-      deepseekHarnessHome: join(zhome, 'no-dsh')
+      deepseekHarnessHome: join(zhome, 'no-dsh'),
+      kimiCodeHome: join(zhome, 'no-kimi')
     })
     expect(r1.throttled).toBe(false)
     expect(r1.imported).toBe(3)
@@ -346,7 +350,8 @@ describe('import + dedup + search', () => {
       codexHome: chome,
       claudeHome: join(zhome, 'no-claude'),
       antigravityHome: join(zhome, 'no-agy'),
-      deepseekHarnessHome: join(zhome, 'no-dsh')
+      deepseekHarnessHome: join(zhome, 'no-dsh'),
+      kimiCodeHome: join(zhome, 'no-kimi')
     })
     expect(r2.throttled).toBe(true)
 
@@ -357,6 +362,7 @@ describe('import + dedup + search', () => {
       claudeHome: join(zhome, 'no-claude'),
       antigravityHome: join(zhome, 'no-agy'),
       deepseekHarnessHome: join(zhome, 'no-dsh'),
+      kimiCodeHome: join(zhome, 'no-kimi'),
       force: true
     })
     expect(r3.throttled).toBe(false)
@@ -377,6 +383,7 @@ describe('import + dedup + search', () => {
       claudeHome: join(zhome, 'no-claude'),
       antigravityHome: join(zhome, 'no-agy'),
       deepseekHarnessHome: join(zhome, 'no-dsh'),
+      kimiCodeHome: join(zhome, 'no-kimi'),
       onProgress: (p) => events.push(p.done)
     })
     expect(r1.imported).toBe(2)
@@ -476,7 +483,8 @@ describe('project import orchestration', () => {
         codexHome: chome,
         claudeHome: join(zhome, 'no-claude'),
         antigravityHome: join(zhome, 'no-agy'),
-        deepseekHarnessHome: join(zhome, 'no-dsh')
+        deepseekHarnessHome: join(zhome, 'no-dsh'),
+        kimiCodeHome: join(zhome, 'no-kimi')
       }
     )
     expect(summary.found.zcode).toBe(1)
@@ -690,7 +698,8 @@ describe('antigravity & deepseek-harness sources', () => {
       codexHome: join(dshHome, 'no-c'),
       claudeHome: join(dshHome, 'no-cl'),
       antigravityHome: join(dshHome, 'no-agy'),
-      deepseekHarnessHome: dshHome
+      deepseekHarnessHome: dshHome,
+      kimiCodeHome: join(dshHome, 'no-kimi')
     })
     expect(synced.imported).toBe(1)
     const rows = listRecentConversations(db, { agentId: 'deepseek-harness' })
@@ -1186,6 +1195,7 @@ describe('v1.1.0 upgrades', () => {
       claudeHome: join(chome, 'no-cl'),
       antigravityHome: join(chome, 'no-agy'),
       deepseekHarnessHome: join(chome, 'no-dsh'),
+      kimiCodeHome: join(chome, 'no-kimi'),
       scanCachePath: cacheFile,
       minIntervalMs: 0
     }
@@ -1310,5 +1320,260 @@ describe('v1.1.0 upgrades', () => {
     expect(handoff.summary).toContain('Use atomic writes')
     expect(handoff.nextStepsJson).toContain('Verify v1.1.0 upgrade')
     expect(handoff.sourceConversationId).toBe(convId)
+  })
+})
+
+describe('kimi-code source', () => {
+  it('reads workspace names from projects.json ignoring deleted entries', () => {
+    const kHome = mkdtempSync(join(tmpdir(), 'cas-kimi-proj-'))
+    writeFileSync(
+      join(kHome, 'projects.json'),
+      JSON.stringify({
+        schema_version: 2,
+        projects: {
+          wm_1: { root: projectDir, name: 'My Kimi Workspace' },
+          wm_2: { root: 'D:/deleted-proj', name: 'Old Workspace' }
+        },
+        deleted_project_ids: ['wm_2']
+      }),
+      'utf8'
+    )
+    const names = readKimiCodeProjectNames(kHome)
+    expect(names[projectDir.replace(/\\/g, '/').toLowerCase()]).toBe('My Kimi Workspace')
+    expect(names['d:/deleted-proj']).toBeUndefined()
+  })
+
+  it('lists and loads v2 wire.jsonl filtering injections/think, condensing attachments, deduping ids, and ignoring subagents', () => {
+    const kHome = mkdtempSync(join(tmpdir(), 'cas-kimi-v2-'))
+    const wsDir = join(kHome, 'sessions', 'wm_demo')
+    const sessDir = join(wsDir, 'session_abc123')
+    const mainDir = join(sessDir, 'agents', 'main')
+    const subDir = join(sessDir, 'agents', 'sub1')
+    mkdirSync(mainDir, { recursive: true })
+    mkdirSync(subDir, { recursive: true })
+    mkdirSync(join(kHome, 'sessions', '.index-cache'), { recursive: true })
+
+    writeFileSync(
+      join(kHome, 'projects.json'),
+      JSON.stringify({
+        schema_version: 2,
+        projects: { wm_demo: { root: projectDir, name: 'Kimi Demo' } },
+        deleted_project_ids: []
+      }),
+      'utf8'
+    )
+    writeFileSync(
+      join(sessDir, 'state.json'),
+      JSON.stringify({
+        id: 'session_abc123',
+        version: 2,
+        cwd: projectDir,
+        title: 'Build Kimi adapter',
+        createdAt: 1790000000000,
+        updatedAt: 1790000010000
+      }),
+      'utf8'
+    )
+    const wirePath = join(mainDir, 'wire.jsonl')
+    writeFileSync(
+      wirePath,
+      [
+        JSON.stringify({ type: 'metadata', protocol_version: '1.5', created_at: 1790000000000 }),
+        JSON.stringify({
+          type: 'context.append_message',
+          time: 1790000001000,
+          message: {
+            id: 'inj_1',
+            role: 'user',
+            origin: { kind: 'injection' },
+            content: [{ type: 'text', text: '<system-reminder>Today is 2027-01-01</system-reminder>' }]
+          }
+        }),
+        JSON.stringify({
+          type: 'context.append_message',
+          time: 1790000002000,
+          message: {
+            id: 'u_1',
+            role: 'user',
+            origin: { kind: 'user', clientMetadata: [{ display_text: 'Check spec.pdf' }] },
+            content: [
+              { type: 'text', text: 'Check spec.pdf please' },
+              { type: 'text', text: 'Attached file "spec.pdf" (application/pdf, 1234 bytes): C:\\tmp\\spec.pdf' }
+            ]
+          }
+        }),
+        // Duplicate image message with same id must be deduped
+        JSON.stringify({
+          type: 'context.append_message',
+          time: 1790000002500,
+          message: {
+            id: 'u_img',
+            role: 'user',
+            origin: { kind: 'user' },
+            content: [{ type: 'image_url', imageUrl: { url: 'kimi-file://f1', name: 'shot.png' } }]
+          }
+        }),
+        JSON.stringify({
+          type: 'context.append_message',
+          time: 1790000002600,
+          message: {
+            id: 'u_img',
+            role: 'user',
+            origin: { kind: 'user' },
+            content: [{ type: 'image_url', imageUrl: { url: 'kimi-file://f1', name: 'shot.png' } }]
+          }
+        }),
+        JSON.stringify({
+          type: 'context.append_message',
+          time: 1790000002800,
+          message: {
+            id: 'sk_1',
+            role: 'user',
+            origin: { kind: 'skill_activation' },
+            content: [{ type: 'text', text: 'Skill tool loaded instructions for this request.' }]
+          }
+        }),
+        JSON.stringify({
+          type: 'context.append_message',
+          time: 1790000002900,
+          message: {
+            id: 'tk_1',
+            role: 'user',
+            origin: { kind: 'task' },
+            content: [{ type: 'text', text: '<notification id="task:1">done</notification>' }]
+          }
+        }),
+        JSON.stringify({
+          type: 'context.append_loop_event',
+          time: 1790000003000,
+          event: { type: 'content.part', part: { type: 'think', think: 'secret internal reasoning' } }
+        }),
+        JSON.stringify({
+          type: 'context.append_loop_event',
+          time: 1790000003500,
+          event: { type: 'tool.call', name: 'ReadFile', args: { path: 'spec.pdf' } }
+        }),
+        JSON.stringify({
+          type: 'context.append_loop_event',
+          time: 1790000004000,
+          event: { type: 'tool.result', result: { output: 'Loaded spec ok' } }
+        }),
+        JSON.stringify({
+          type: 'context.append_loop_event',
+          time: 1790000004500,
+          event: { type: 'content.part', part: { type: 'text', text: 'All set with the spec.' } }
+        })
+      ].join('\n') + '\n',
+      'utf8'
+    )
+    // Subagent wire.jsonl must be ignored by listing
+    writeFileSync(join(subDir, 'wire.jsonl'), '{"type":"metadata"}\n', 'utf8')
+
+    const cache: Record<string, { mtimeMs: number; size: number; cwd: string }> = {}
+    const list = listKimiCodeSessions(kHome, undefined, cache)
+    expect(list).toHaveLength(1)
+    expect(list[0].externalId).toBe('session_abc123')
+    expect(list[0].title).toBe('Build Kimi adapter')
+    expect(list[0].cwd).toBe(projectDir)
+    expect(cache[wirePath]?.cwd).toBe(projectDir)
+
+    const conv = loadKimiCodeSession(wirePath, list[0])
+    expect(conv.messages).toHaveLength(3)
+    expect(conv.messages[0].role).toBe('user')
+    expect(conv.messages[0].parts?.map((p) => p.text)).toEqual([
+      'Check spec.pdf please',
+      '[附件: spec.pdf]'
+    ])
+    expect(conv.messages[1].role).toBe('user')
+    expect(conv.messages[1].parts?.map((p) => p.text)).toEqual(['[图片: shot.png]'])
+    expect(conv.messages[2].role).toBe('assistant')
+    const asstText = conv.messages[2].parts?.map((p) => p.text).join('\n') ?? ''
+    expect(asstText).toContain('[tool ReadFile]')
+    expect(asstText).toContain('Loaded spec ok')
+    expect(asstText).toContain('All set with the spec.')
+    expect(asstText).not.toContain('secret internal reasoning')
+
+    // Sync via syncRecentFromSources + refreshSingleConversation + importProjectConversations
+    const synced = syncRecentFromSources(db, {
+      zcodeHome: join(kHome, 'no-z'),
+      codexHome: join(kHome, 'no-c'),
+      claudeHome: join(kHome, 'no-cl'),
+      antigravityHome: join(kHome, 'no-agy'),
+      deepseekHarnessHome: join(kHome, 'no-dsh'),
+      kimiCodeHome: kHome,
+      minIntervalMs: 0
+    })
+    expect(synced.imported).toBe(1)
+
+    const stored = listRecentConversations(db, { agentId: 'kimi-code' })
+    expect(stored).toHaveLength(1)
+    expect(stored[0].projectId).toBe(projectId)
+
+    // Append new message and verify targeted refresh
+    writeFileSync(
+      wirePath,
+      JSON.stringify({
+        type: 'context.append_loop_event',
+        time: 1790000020000,
+        event: { type: 'content.part', part: { type: 'text', text: 'Fresh follow-up reply.' } }
+      }) + '\n',
+      { flag: 'a', encoding: 'utf8' }
+    )
+    const future = new Date(Date.now() + 10_000)
+    utimesSync(wirePath, future, future)
+    const refreshed = refreshSingleConversation(db, stored[0].id)
+    expect(refreshed.updated).toBe(true)
+    expect(listMessages(db, stored[0].id).some((m) => m.content?.includes('Fresh follow-up reply.'))).toBe(true)
+  })
+
+  it('lists and loads legacy ~/.kimi context.jsonl sessions with kimi.json work_dirs', async () => {
+    const legacyHome = mkdtempSync(join(tmpdir(), 'cas-kimi-legacy-'))
+    const hashDir = join(legacyHome, 'sessions', 'proj-hash')
+    const sessDir = join(hashDir, 'sess_legacy_1')
+    mkdirSync(sessDir, { recursive: true })
+    writeFileSync(
+      join(legacyHome, 'kimi.json'),
+      JSON.stringify({ work_dirs: { 'proj-hash': projectDir } }),
+      'utf8'
+    )
+    writeFileSync(
+      join(sessDir, 'context.jsonl'),
+      [
+        JSON.stringify({ role: '_system_prompt', content: 'hidden' }),
+        JSON.stringify({ role: 'user', content: 'Legacy Kimi question', time: 1780000001000 }),
+        JSON.stringify({
+          role: 'assistant',
+          time: 1780000002000,
+          content: [
+            { type: 'think', think: 'hidden thought' },
+            { type: 'text', text: 'Legacy Kimi answer' }
+          ]
+        })
+      ].join('\n') + '\n',
+      'utf8'
+    )
+
+    const list = listKimiCodeSessions(legacyHome)
+    expect(list).toHaveLength(1)
+    expect(list[0].cwd).toBe(projectDir)
+    const conv = loadKimiCodeSession(list[0].sourcePath, list[0])
+    expect(conv.messages).toHaveLength(2)
+    expect(conv.messages[0].parts?.[0].text).toBe('Legacy Kimi question')
+    expect(conv.messages[1].parts?.map((p) => p.text)).toEqual(['Legacy Kimi answer'])
+
+    const summary = await importProjectConversations(
+      db,
+      { id: projectId, rootPath: projectDir },
+      {
+        zcodeHome: join(legacyHome, 'no-z'),
+        codexHome: join(legacyHome, 'no-c'),
+        claudeHome: join(legacyHome, 'no-cl'),
+        antigravityHome: join(legacyHome, 'no-agy'),
+        deepseekHarnessHome: join(legacyHome, 'no-dsh'),
+        kimiCodeHome: legacyHome
+      }
+    )
+    expect(summary.found.kimiCode).toBe(1)
+    expect(summary.kimiCode.imported).toBe(1)
   })
 })

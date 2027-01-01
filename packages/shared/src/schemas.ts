@@ -16,7 +16,8 @@ export const AGENT_KINDS = [
   'codex',
   'claude-code',
   'antigravity',
-  'deepseek-harness'
+  'deepseek-harness',
+  'kimi-code'
 ] as const
 export type AgentKind = (typeof AGENT_KINDS)[number]
 

@@ -250,7 +250,8 @@ describe('mcp server', () => {
         zcodeHome: join(chome, 'missing-zcode'),
         claudeHome: join(chome, 'missing-claude'),
         antigravityHome: join(chome, 'missing-agy'),
-        deepseekHarnessHome: join(chome, 'missing-dsh')
+        deepseekHarnessHome: join(chome, 'missing-dsh'),
+        kimiCodeHome: join(chome, 'missing-kimi')
       }
     })
 
@@ -337,7 +338,8 @@ describe('mcp server', () => {
         zcodeHome: zhome,
         claudeHome: join(zhome, 'missing-claude'),
         antigravityHome: join(zhome, 'missing-agy'),
-        deepseekHarnessHome: join(zhome, 'missing-dsh')
+        deepseekHarnessHome: join(zhome, 'missing-dsh'),
+        kimiCodeHome: join(zhome, 'missing-kimi')
       }
     })
 
@@ -417,7 +419,8 @@ describe('mcp server', () => {
         zcodeHome: join(chome, 'missing-zcode'),
         claudeHome: join(chome, 'missing-claude'),
         antigravityHome: join(chome, 'missing-agy'),
-        deepseekHarnessHome: join(chome, 'missing-dsh')
+        deepseekHarnessHome: join(chome, 'missing-dsh'),
+        kimiCodeHome: join(chome, 'missing-kimi')
       }
     })
 
@@ -472,5 +475,71 @@ describe('mcp server', () => {
     await expect(call('get_conversation', { conversation_id: 'no-such-id' }, gc)).rejects.toThrow(
       /INVALID_INPUT/
     )
+  })
+
+  it('live-syncs and queries Kimi Code sessions over MCP', async () => {
+    const kHome = mkdtempSync(join(tmpdir(), 'cas-mcp-kimi-'))
+    const sessDir = join(kHome, 'sessions', 'wm_test', 'session_kimi_mcp')
+    const mainDir = join(sessDir, 'agents', 'main')
+    mkdirSync(mainDir, { recursive: true })
+    writeFileSync(
+      join(sessDir, 'state.json'),
+      JSON.stringify({
+        id: 'session_kimi_mcp',
+        version: 2,
+        cwd: root1,
+        title: 'Kimi MCP relay test',
+        createdAt: 1791000000000,
+        updatedAt: 1791000005000
+      }),
+      'utf8'
+    )
+    writeFileSync(
+      join(mainDir, 'wire.jsonl'),
+      [
+        JSON.stringify({ type: 'metadata', protocol_version: '1.5', created_at: 1791000000000 }),
+        JSON.stringify({
+          type: 'context.append_message',
+          time: 1791000001000,
+          message: {
+            id: 'km_u1',
+            role: 'user',
+            origin: { kind: 'user' },
+            content: [{ type: 'text', text: 'Verify Kimi Code MCP sync' }]
+          }
+        }),
+        JSON.stringify({
+          type: 'context.append_loop_event',
+          time: 1791000002000,
+          event: { type: 'content.part', part: { type: 'text', text: 'Kimi Code MCP is live.' } }
+        })
+      ].join('\n') + '\n',
+      'utf8'
+    )
+
+    const gc = await connect({
+      agentId: 'kimi-code',
+      liveSync: {
+        zcodeHome: join(kHome, 'missing-zcode'),
+        codexHome: join(kHome, 'missing-codex'),
+        claudeHome: join(kHome, 'missing-claude'),
+        antigravityHome: join(kHome, 'missing-agy'),
+        deepseekHarnessHome: join(kHome, 'missing-dsh'),
+        kimiCodeHome: kHome
+      }
+    })
+
+    const recent = (await call('list_recent_conversations', { refresh: true }, gc)) as {
+      conversations: Array<{ id: string; agentId: string; title: string }>
+    }
+    expect(recent.conversations).toHaveLength(1)
+    expect(recent.conversations[0].agentId).toBe('kimi-code')
+    expect(recent.conversations[0].title).toBe('Kimi MCP relay test')
+
+    const detail = (await call('get_conversation', { conversation_id: recent.conversations[0].id }, gc)) as {
+      messages: Array<{ role: string; content: string }>
+    }
+    expect(detail.messages).toHaveLength(2)
+    expect(detail.messages[1].content).toContain('Kimi Code MCP is live.')
   })
 })

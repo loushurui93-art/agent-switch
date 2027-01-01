@@ -116,7 +116,7 @@ function ensureQuickRelayWindow(): BrowserWindow {
   if (!quickWindow || quickWindow.isDestroyed()) {
     quickWindow = new BrowserWindow({
       width: 440,
-      height: 450,
+      height: 495,
       frame: false,
       resizable: false,
       skipTaskbar: true,
@@ -149,7 +149,7 @@ export function openQuickRelayWindow(): void {
   const cursor = screen.getCursorScreenPoint()
   const display = screen.getDisplayNearestPoint(cursor)
   const x = Math.round(display.workArea.x + (display.workArea.width - 440) / 2)
-  const y = Math.round(display.workArea.y + Math.min(140, (display.workArea.height - 450) / 3))
+  const y = Math.round(display.workArea.y + Math.min(140, (display.workArea.height - 495) / 3))
   win.setPosition(x, y)
   win.show()
   win.focus()

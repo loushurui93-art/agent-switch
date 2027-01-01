@@ -11,6 +11,7 @@ const WORKSPACE_PACKAGES = [
   '@agent-switch/adapter-codex',
   '@agent-switch/adapter-common',
   '@agent-switch/adapter-deepseek-harness',
+  '@agent-switch/adapter-kimi-code',
   '@agent-switch/adapter-zcode',
   '@agent-switch/conversation',
   '@agent-switch/core',

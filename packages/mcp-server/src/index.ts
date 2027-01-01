@@ -160,7 +160,7 @@ export function buildServer(opts: ServerOptions): McpServer {
   }
 
   const server = new McpServer(
-    { name: 'agent-switch', version: '1.1.0' },
+    { name: 'agent-switch', version: '1.2.0' },
     { instructions: SERVER_INSTRUCTIONS }
   )
 

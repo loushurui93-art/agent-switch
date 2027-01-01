@@ -10,9 +10,9 @@
 [![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0284c7?style=flat-square)](https://github.com/loushurui93-art/agent-switch/releases/latest)
 [![Local-First](https://img.shields.io/badge/%E6%95%B0%E6%8D%AE-%E7%BA%AF%E6%9C%AC%E5%9C%B0%E4%B8%8D%E4%B8%8A%E4%BA%91-0f766e?style=flat-square)](#常见问题faq)
-[![Agents](https://img.shields.io/badge/%E5%B7%B2%E6%94%AF%E6%8C%81-5%20%E6%AC%BE%E4%B8%BB%E6%B5%81%20AI-e4693b?style=flat-square)](#支持的-5-款主流-ai-工具)
+[![Agents](https://img.shields.io/badge/%E5%B7%B2%E6%94%AF%E6%8C%81-6%20%E6%AC%BE%E4%B8%BB%E6%B5%81%20AI-e4693b?style=flat-square)](#支持的-6-款主流-ai-工具)
 
-**[📥 立即下载 Windows 安装包（v1.0.0）](https://github.com/loushurui93-art/agent-switch/releases/latest)** · [功能图解](#核心功能全景附实拍界面图解) · [3 分钟上手](#3-分钟极速上手指南) · [常见问题](#常见问题faq) · [English](README.en.md)
+**[📥 立即下载 Windows 安装包（v1.2.0）](https://github.com/loushurui93-art/agent-switch/releases/latest)** · [功能图解](#核心功能全景附实拍界面图解) · [3 分钟上手](#3-分钟极速上手指南) · [常见问题](#常见问题faq) · [English](README.en.md)
 
 </div>
 
@@ -22,11 +22,11 @@
 
 相信很多人都用过 **CC Switch** 这类强大的模型切换工具——在同一个客户端里切模型非常顺手。
 
-但如果你平时不只是切换模型，而是**同时用多个 AI 工具接力开发同一个项目**——比如用 **反重力（Antigravity）** 排查架构、用 **ZCode** 联调接口、用 **Codex** 补单测、用 **Claude Code** 或 **DeepSeek Harness** 重构代码——很快就会遇到一个让人头疼的问题：
+但如果你平时不只是切换模型，而是**同时用多个 AI 工具接力开发同一个项目**——比如用 **反重力（Antigravity）** 排查架构、用 **ZCode** 联调接口、用 **Codex** 补单测、用 **Claude Code**、**DeepSeek Harness** 或 **Kimi Code** 重构代码——很快就会遇到一个让人头疼的问题：
 
 | 没有 Agent Switch 之前 | 用上 Agent Switch 之后 |
 |---|---|
-| ❌ 每个 AI 聊天记录散落各处，找不到上次聊到哪 | ✅ **自动汇总 5 款工具的全部本地聊天**，默认按项目归类 |
+| ❌ 每个 AI 聊天记录散落各处，找不到上次聊到哪 | ✅ **自动汇总 6 款工具的全部本地聊天**，默认按项目归类 |
 | ❌ 换个工具就要把背景、分支、规矩重新讲一遍 | ✅ **一键生成续聊包**，粘贴到新工具立刻接着干 |
 | ❌ 频繁手写交接文档既麻烦，内容又容易漏 | ✅ 忘了写交接直接关窗口，也能**自动生成兜底快照** |
 | ❌ AI 需要更早细节时，还要自己翻旧聊天复制粘贴 | ✅ 内置本地记忆服务，**AI 会自动调用 MCP 工具查完整历史** |
@@ -36,7 +36,7 @@
 
 ---
 
-## **支持的 5 款主流 AI 工具**
+## **支持的 6 款主流 AI 工具**
 
 | AI 工具 | 自动汇总本地聊天 | 一键连接共享记忆 | 共享项目笔记与规矩 |
 |---|:---:|:---:|:---:|
@@ -45,6 +45,7 @@
 | **Codex** | ✅ 只读同步（自动清洗模板噪音） | ✅ 全局连接 | ✅ 自动加载 `AGENTS.md` |
 | **DeepSeek Harness** | ✅ 只读同步 | ✅ 全局连接 | ✅ 自动加载 `AGENTS.md` |
 | **Claude Code** | ✅ 只读同步 | ✅ 全局连接 | ✅ 自动加载 `CLAUDE.md`（引用 `AGENTS.md`） |
+| **Kimi Code** | ✅ 只读同步（兼容 v2 / 旧版） | ✅ 全局连接 | ✅ 自动加载 `AGENTS.md` |
 
 > 🔒 所有聊天读取均为**只读模式**，绝不会修改或删除任何 AI 工具原本的聊天记录文件。
 
@@ -54,9 +55,9 @@
 
 > *以下全部截图均来自 **Agent Switch v1.0.0** 真实界面，使用虚构示例项目拍摄。*
 
-### **1. 接力台：五个 AI 的聊天自动聚到一起，按项目清晰分组**
+### **1. 接力台：六个 AI 的聊天自动聚到一起，按项目清晰分组**
 
-打开温润纸白界面的 **接力台**，电脑里反重力、ZCode、Codex、DeepSeek、Claude 的本地聊天记录已经自动汇总好了：
+打开温润纸白界面的 **接力台**，电脑里反重力、ZCode、Codex、DeepSeek、Claude、Kimi Code 的本地聊天记录已经自动汇总好了：
 
 - **默认「按项目」展示**：同一项目的跨工具对话自动归到同一个文件夹下，**点一下项目名就能收起或展开**，右侧还能一键「全部收起 / 全部展开」；没有归属项目的零散对话，会自动收纳在底部的「对话」分区里。
 - **随时切换「按时间」**：想看最近刚刚聊了什么？切到 **按时间**，所有对话严格按最新活跃时间从新到旧排列。

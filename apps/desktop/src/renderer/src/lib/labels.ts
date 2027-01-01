@@ -20,7 +20,8 @@ export const AGENT_ORDER = [
   'codex',
   'deepseek-harness',
   'claude-code',
-  'zcode'
+  'zcode',
+  'kimi-code'
 ] as const
 
 export const AGENT_VISUALS: Record<string, AgentVisual> = {
@@ -63,6 +64,14 @@ export const AGENT_VISUALS: Record<string, AgentVisual> = {
     dot: '#0f766e',
     softBg: 'var(--badge-zcode-bg)',
     text: 'var(--badge-zcode-text)'
+  },
+  'kimi-code': {
+    id: 'kimi-code',
+    label: 'Kimi Code',
+    monogram: 'Ki',
+    dot: '#e11d48',
+    softBg: 'var(--badge-kimi-bg)',
+    text: 'var(--badge-kimi-text)'
   }
 }
 

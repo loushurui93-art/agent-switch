@@ -4,7 +4,7 @@
  *   command: node
  *   args: [<repo>/packages/mcp-server/dist/start.js]
  *   env:   AGENT_SWITCH_DB_PATH=<userData>/agent-switch.db
- *          AGENT_SWITCH_AGENT_ID=zcode|codex|claude-code|antigravity|deepseek-harness
+ *          AGENT_SWITCH_AGENT_ID=zcode|codex|claude-code|antigravity|deepseek-harness|kimi-code
  *          AGENT_SWITCH_PROJECT_ID=<optional legacy single-project binding>
  *
  * Legacy `CAS_*` environment variables are still read as fallbacks so
@@ -44,7 +44,9 @@ async function main(): Promise<void> {
       antigravityHome:
         process.env.AGENT_SWITCH_ANTIGRAVITY_HOME || process.env.CAS_ANTIGRAVITY_HOME || undefined,
       deepseekHarnessHome:
-        process.env.AGENT_SWITCH_DSH_HOME || process.env.CAS_DSH_HOME || undefined
+        process.env.AGENT_SWITCH_DSH_HOME || process.env.CAS_DSH_HOME || undefined,
+      kimiCodeHome:
+        process.env.AGENT_SWITCH_KIMI_CODE_HOME || process.env.KIMI_CODE_HOME || undefined
     }
   })
   const transport = new StdioServerTransport()

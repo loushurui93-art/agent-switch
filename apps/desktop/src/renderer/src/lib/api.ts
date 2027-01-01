@@ -138,12 +138,14 @@ export const api = {
             claudeCode: { imported: number; updated: number; alreadyImported: number }
             antigravity: { imported: number; updated: number; alreadyImported: number }
             deepseekHarness: { imported: number; updated: number; alreadyImported: number }
+            kimiCode: { imported: number; updated: number; alreadyImported: number }
             found: {
               zcode: number
               codex: number
               claudeCode: number
               antigravity: number
               deepseekHarness: number
+              kimiCode: number
             }
           }
         | { busy: true }

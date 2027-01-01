@@ -3,6 +3,15 @@
 All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.2.0] - 2027-01-01
+
+### Added
+- **First-Class Kimi Code Support (`kimi-code`)**:
+  - Added `@agent-switch/adapter-kimi-code` with installation detection for both `$KIMI_CODE_HOME` / `~/.kimi-code` and legacy `$KIMI_SHARE_DIR` / `~/.kimi`, BOM/0-byte-safe `<home>/mcp.json` configuration, fenced `AGENTS.md` rule merging (preserving original backups), project-level `.kimi-code/mcp.json` / `.kimi/mcp.json` shadowing checks, stale-config repair hints, and safe disconnect.
+  - Added read-only conversation sync for both Kimi Code v2 (`state.json` + `agents/main/wire.jsonl` + `projects.json` + `session_index.jsonl`, filtering `injection`/`skill_activation`/`task` prompts and `think` blocks, deduplicating repeated `message.id`, condensing attachments/images, ignoring subagents) and legacy Python `kimi-cli` (`kimi.json` + `context.jsonl`).
+  - Integrated Kimi Code workspace name discovery (`projects.json`), live MCP sync (`AGENT_SWITCH_KIMI_CODE_HOME` / `KIMI_CODE_HOME`), desktop UI badge (`Ki`, light & dark themes), filters, and Quick Relay popup (`1`–`6`, resized to `495px`).
+  - Updated `README.md`, `README.zh-CN.md`, and `README.en.md` to document all 6 supported AI tools.
+
 ## [1.1.0] - 2026-12-31
 
 ### Added

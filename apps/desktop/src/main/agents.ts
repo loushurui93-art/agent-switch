@@ -24,6 +24,7 @@ import { createCodexAdapter } from '@agent-switch/adapter-codex'
 import { createClaudeCodeAdapter } from '@agent-switch/adapter-claude-code'
 import { createAntigravityAdapter } from '@agent-switch/adapter-antigravity'
 import { createDeepSeekHarnessAdapter } from '@agent-switch/adapter-deepseek-harness'
+import { createKimiCodeAdapter } from '@agent-switch/adapter-kimi-code'
 import * as core from '@agent-switch/core'
 import { appError, type AgentKind } from '@agent-switch/shared'
 import { db } from './services'
@@ -33,7 +34,8 @@ export const adapters: Record<AgentKind, AgentAdapter> = {
   codex: createCodexAdapter(),
   'claude-code': createClaudeCodeAdapter(),
   antigravity: createAntigravityAdapter(),
-  'deepseek-harness': createDeepSeekHarnessAdapter()
+  'deepseek-harness': createDeepSeekHarnessAdapter(),
+  'kimi-code': createKimiCodeAdapter()
 }
 
 /** Absolute entry of the bundled MCP server. */
@@ -195,7 +197,7 @@ export function disconnectAgent(agentId: AgentKind): DisconnectAgentResult {
   }
 }
 
-/** ZCode, Codex, Antigravity and DeepSeek Harness read root `AGENTS.md`; Claude Code reads `CLAUDE.md` (`@AGENTS.md`). */
+/** ZCode, Codex, Antigravity, DeepSeek Harness and Kimi Code read root `AGENTS.md`; Claude Code reads `CLAUDE.md` (`@AGENTS.md`). */
 export function planRules(projectId: string, agentId?: AgentKind): WritePlan {
   const p = core.getProject(db(), projectId)
   const file =

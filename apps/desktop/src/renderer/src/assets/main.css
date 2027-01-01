@@ -35,6 +35,8 @@
   --badge-claude-text: #6d28d9;
   --badge-zcode-bg: rgba(15, 118, 110, 0.12);
   --badge-zcode-text: #0f766e;
+  --badge-kimi-bg: rgba(225, 29, 72, 0.11);
+  --badge-kimi-text: #be123c;
 }
 
 [data-theme='dark'] {
@@ -72,6 +74,8 @@
   --badge-claude-text: #a78bfa;
   --badge-zcode-bg: rgba(45, 212, 191, 0.16);
   --badge-zcode-text: #2dd4bf;
+  --badge-kimi-bg: rgba(251, 113, 133, 0.16);
+  --badge-kimi-text: #fb7185;
 }
 
 html,

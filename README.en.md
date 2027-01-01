@@ -10,9 +10,9 @@
 [![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0284c7?style=flat-square)](https://github.com/loushurui93-art/agent-switch/releases/latest)
 [![Local-First](https://img.shields.io/badge/Storage-Local%20Only-0f766e?style=flat-square)](#faq)
-[![Agents](https://img.shields.io/badge/Agents-5%20Supported-e4693b?style=flat-square)](#supported-ai-agents)
+[![Agents](https://img.shields.io/badge/Agents-6%20Supported-e4693b?style=flat-square)](#supported-ai-agents)
 
-**[Download Windows Installer (v1.0.0)](https://github.com/loushurui93-art/agent-switch/releases/latest)** · [Features](#features--screenshots) · [Quick Start](#3-minute-quick-start) · [FAQ](#faq) · [简体中文](README.md)
+**[Download Windows Installer (v1.2.0)](https://github.com/loushurui93-art/agent-switch/releases/latest)** · [Features](#features--screenshots) · [Quick Start](#3-minute-quick-start) · [FAQ](#faq) · [简体中文](README.md)
 
 </div>
 
@@ -20,11 +20,11 @@
 
 ## **Why Agent Switch?**
 
-Tools like **CC Switch** make switching models inside a single client effortless. But when you switch between **entire AI coding agents** on the same repository — **Antigravity**, **ZCode**, **Codex**, **DeepSeek Harness**, and **Claude Code** — every tool keeps its own isolated chats, rules, and memory.
+Tools like **CC Switch** make switching models inside a single client effortless. But when you switch between **entire AI coding agents** on the same repository — **Antigravity**, **ZCode**, **Codex**, **DeepSeek Harness**, **Claude Code**, and **Kimi Code** — every tool keeps its own isolated chats, rules, and memory.
 
 | Before Agent Switch | With Agent Switch |
 |---|---|
-| ❌ Chats scattered across 5 different tools | ✅ **All local conversations unified**, grouped by project by default |
+| ❌ Chats scattered across 6 different tools | ✅ **All local conversations unified**, grouped by project by default |
 | ❌ Re-explain context, branch, and rules on every switch | ✅ **One-click Resume Pack** — paste and pick up right where you left off |
 | ❌ Writing manual handoff docs is tedious and error-prone | ✅ **Automatic fallback snapshots** even if you close a window without handing off |
 | ❌ Manually copying old messages when an AI needs history | ✅ Built-in local MCP server lets agents **query full history automatically** |
@@ -43,6 +43,7 @@ Tools like **CC Switch** make switching models inside a single client effortless
 | **Codex** | ✅ (boilerplate cleaned) | ✅ Global | ✅ `AGENTS.md` |
 | **DeepSeek Harness** | ✅ | ✅ Global | ✅ `AGENTS.md` |
 | **Claude Code** | ✅ | ✅ Global | ✅ `CLAUDE.md` (`@AGENTS.md`) |
+| **Kimi Code** | ✅ (v2 & legacy) | ✅ Global | ✅ `AGENTS.md` |
 
 All conversation imports are strictly **read-only** — original agent logs are never modified.
 
@@ -52,9 +53,9 @@ All conversation imports are strictly **read-only** — original agent logs are 
 
 > *All screenshots below were captured from the real **Agent Switch v1.0.0** desktop app using isolated fictional demo projects.*
 
-### **1. Relay Hub — All 5 Agents Unified & Grouped by Project**
+### **1. Relay Hub — All 6 Agents Unified & Grouped by Project**
 
-Every local chat across Antigravity, ZCode, Codex, DeepSeek, and Claude is aggregated into one calm, warm paper-white workspace. Switch between collapsible **Project** groups and strict newest-first **Time** order, or click the top-right relay button anytime.
+Every local chat across Antigravity, ZCode, Codex, DeepSeek, Claude, and Kimi Code is aggregated into one calm, warm paper-white workspace. Switch between collapsible **Project** groups and strict newest-first **Time** order, or click the top-right relay button anytime.
 
 | **Default Project-Grouped View** | **Time View & Quick Relay Menu** |
 |:---:|:---:|

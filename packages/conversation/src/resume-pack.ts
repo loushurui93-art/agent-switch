@@ -23,7 +23,7 @@ export interface ResumePackOptions {
   conversationId: string
   /** Override managed project context (defaults to the conversation's project). */
   projectId?: string
-  /** Optional target agent name/id (e.g. 'codex', 'claude-code', 'zcode', 'antigravity', 'deepseek-harness'). */
+  /** Optional target agent name/id (e.g. 'codex', 'claude-code', 'zcode', 'antigravity', 'deepseek-harness', 'kimi-code'). */
   targetAgent?: string
   maxMessages?: number
   includeTools?: boolean

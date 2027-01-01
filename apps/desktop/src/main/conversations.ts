@@ -22,6 +22,7 @@ import {
   importProjectConversations,
   listMessages,
   listRecentConversations,
+  readKimiCodeProjectNames,
   readZcodeProjectNames,
   rebindGlobalConversations as rebindGlobalConversationsCore,
   refreshSingleConversation,
@@ -42,11 +43,13 @@ function sourceEnvOverrides(): {
   codexHome?: string
   claudeHome?: string
   zcodeHome?: string
+  kimiCodeHome?: string
 } {
   return {
     codexHome: process.env.CODEX_HOME?.trim() || undefined,
     claudeHome: process.env.CLAUDE_CONFIG_DIR?.trim() || undefined,
-    zcodeHome: process.env.AGENT_SWITCH_ZCODE_HOME?.trim() || undefined
+    zcodeHome: process.env.AGENT_SWITCH_ZCODE_HOME?.trim() || undefined,
+    kimiCodeHome: process.env.KIMI_CODE_HOME?.trim() || undefined
   }
 }
 
@@ -193,7 +196,11 @@ export function workspaceNames(): Record<string, string> {
     return cachedWorkspaceNames.value
   }
   const zcodeHome = process.env.AGENT_SWITCH_ZCODE_HOME || join(homedir(), '.zcode')
-  const value = readZcodeProjectNames(zcodeHome)
+  const kimiCodeHome = process.env.KIMI_CODE_HOME?.trim() || join(homedir(), '.kimi-code')
+  const value: Record<string, string> = {
+    ...readKimiCodeProjectNames(kimiCodeHome),
+    ...readZcodeProjectNames(zcodeHome)
+  }
   cachedWorkspaceNames = { value, expiresAt: now + WORKSPACE_NAMES_TTL_MS }
   return value
 }

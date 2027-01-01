@@ -1,6 +1,6 @@
 /**
  * Fast on-demand incremental sync from all local agent stores (ZCode, Codex,
- * Claude Code, Antigravity, DeepSeek Harness) for MCP tool calls. Only parses
+ * Claude Code, Antigravity, DeepSeek Harness, Kimi Code) for MCP tool calls. Only parses
  * sessions that are missing from the database or whose source timestamp is
  * newer than the indexed `updated_at`.
  *
@@ -33,6 +33,7 @@ import {
   listDeepSeekHarnessSessions,
   loadDeepSeekHarnessSession
 } from './sources/deepseek-harness'
+import { listKimiCodeSessions, loadKimiCodeSession } from './sources/kimi-code'
 
 export interface LiveSyncOptions {
   zcodeHome?: string
@@ -40,6 +41,7 @@ export interface LiveSyncOptions {
   claudeHome?: string
   antigravityHome?: string
   deepseekHarnessHome?: string
+  kimiCodeHome?: string
   scanCachePath?: string
   maxParsePerSync?: number
   minIntervalMs?: number
@@ -255,6 +257,11 @@ function enumerateAllSources(
   const claudeHome = opts.claudeHome ?? join(homedir(), '.claude')
   const agyHome = opts.antigravityHome ?? join(homedir(), '.gemini', 'antigravity')
   const dshHome = opts.deepseekHarnessHome ?? (process.env.DSH_HOME || join(homedir(), '.dsh'))
+  const kimiHome =
+    opts.kimiCodeHome ?? (process.env.KIMI_CODE_HOME?.trim() || join(homedir(), '.kimi-code'))
+  const legacyKimiHome = opts.kimiCodeHome
+    ? ''
+    : process.env.KIMI_SHARE_DIR?.trim() || join(homedir(), '.kimi')
   const zDbPath = join(zhome, 'cli', 'db', 'db.sqlite')
 
   let errors = 0
@@ -277,7 +284,18 @@ function enumerateAllSources(
     ),
     'deepseek-harness': safeList('deepseek-harness', () =>
       listDeepSeekHarnessSessions(dshHome, undefined, cache)
-    )
+    ),
+    'kimi-code': safeList('kimi-code', () => {
+      const primary = listKimiCodeSessions(kimiHome, undefined, cache)
+      if (!legacyKimiHome || legacyKimiHome === kimiHome || !existsSync(legacyKimiHome)) {
+        return primary
+      }
+      const seen = new Set(primary.map((s) => s.externalId))
+      const legacy = listKimiCodeSessions(legacyKimiHome, undefined, cache).filter(
+        (s) => !seen.has(s.externalId)
+      )
+      return [...primary, ...legacy]
+    })
   }
 
   if (opts.scanCachePath && cache) {
@@ -286,7 +304,8 @@ function enumerateAllSources(
         ...byAgent.codex,
         ...byAgent['claude-code'],
         ...byAgent.antigravity,
-        ...byAgent['deepseek-harness']
+        ...byAgent['deepseek-harness'],
+        ...byAgent['kimi-code']
       ].map((t) => t.sourcePath)
     )
     for (const p of Object.keys(cache)) {
@@ -319,6 +338,12 @@ function loadSourceItem(
       })
     case 'deepseek-harness':
       return loadDeepSeekHarnessSession(summary.sourcePath, {
+        title: summary.title || undefined,
+        cwd: summary.cwd || undefined
+      })
+    case 'kimi-code':
+      return loadKimiCodeSession(summary.sourcePath, {
+        externalId: summary.externalId,
         title: summary.title || undefined,
         cwd: summary.cwd || undefined
       })
@@ -700,6 +725,13 @@ export function refreshSingleConversation(
         break
       case 'deepseek-harness':
         conv = loadDeepSeekHarnessSession(row.sourcePath, {
+          title: row.title ?? undefined,
+          cwd: row.cwd ?? undefined
+        })
+        break
+      case 'kimi-code':
+        conv = loadKimiCodeSession(row.sourcePath, {
+          externalId: row.externalId ?? undefined,
           title: row.title ?? undefined,
           cwd: row.cwd ?? undefined
         })
